@@ -9,6 +9,8 @@ export interface RepairTask {
   canApply: boolean; canApplyDraft: boolean; canValidate: boolean; blockingIssues: string[];
   context: { model: string; vision: boolean; textComplete: boolean; textCharacters: number; pages: number[] } | null;
 }
+export type AutomaticAiState = "QUEUED" | "RUNNING" | "WAITING";
+
 export interface FieldDecision {
   origin: "AUTOMATIC" | "HUMAN_EDIT" | "HUMAN_CONFIRMED" | "HUMAN_ACCEPTED_AI" | "HUMAN_LEGACY";
   protected: boolean; actor: string; at: string; proposalId: string | null;
@@ -110,6 +112,7 @@ export interface CategoryConfirmation {
 export interface ReviewableRecord {
   id: string; version: number; documentId: string | null;
   documentVersion: number | null; fieldProvenance: Record<string, FieldDecision>; reviewStatus: string; reviewIssues: string[];
+  automaticAiState?: AutomaticAiState | null;
   remaining: string | null;
   manuallyConfirmed: boolean;
   categoryDetails: CategoryDetail[];

@@ -1,0 +1,91 @@
+package pt.contias;
+
+import jakarta.validation.Valid;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.*;
+import org.springframework.util.unit.DataSize;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
+import static pt.contias.InvoiceQueries.*;
+
+@RestController
+@RequestMapping("/api")
+class InvoiceController {
+    private final InvoiceService service;
+    private final DataSize maxFileSize;
+
+    InvoiceController(InvoiceService service, @Value("${spring.servlet.multipart.max-file-size}") DataSize maxFileSize) {
+        this.service = service;
+        this.maxFileSize = maxFileSize;
+    }
+
+    record Created(long id) {}
+    record Catalog(List<Category> categories, long maxFileBytes) {}
+
+    @GetMapping("/categories")
+    Catalog categories() {
+        return new Catalog(service.categories(), maxFileSize.toBytes());
+    }
+
+    @GetMapping("/invoices")
+    Page list(@RequestParam(defaultValue = "0") int page) {
+        return service.list(page);
+    }
+
+    @GetMapping("/invoices/{id}")
+    Details details(@PathVariable long id) {
+        return service.details(id);
+    }
+
+    @PostMapping("/invoices")
+    @ResponseStatus(HttpStatus.CREATED)
+    Created manual(@Valid @RequestPart InvoiceInput invoice, MultipartHttpServletRequest request) throws IOException {
+        return new Created(service.create(invoice, document(request), false));
+    }
+
+    @PostMapping("/invoices/upload")
+    @ResponseStatus(HttpStatus.CREATED)
+    Created upload(@Valid @RequestPart InvoiceInput invoice, MultipartHttpServletRequest request) throws IOException {
+        return new Created(service.create(invoice, document(request), true));
+    }
+
+    @PutMapping("/invoices/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void edit(@PathVariable long id, @Valid @RequestPart InvoiceInput invoice,
+              MultipartHttpServletRequest request) throws IOException {
+        service.edit(id, invoice, document(request));
+    }
+
+    private Document document(MultipartHttpServletRequest request) throws IOException {
+        var parts = request.getMultiFileMap();
+        if (parts.keySet().stream().anyMatch(key -> !key.equals("file") && !key.equals("invoice"))
+                || parts.getOrDefault("invoice", List.of()).size() > 1) {
+            throw new InvalidInvoice("file");
+        }
+        List<MultipartFile> files = request.getFiles("file");
+        if (files.isEmpty()) return null;
+        if (files.size() != 1) throw new InvalidInvoice("file");
+        var file = files.getFirst();
+        return Document.verified(file.getOriginalFilename(), file.getBytes());
+    }
+
+    @GetMapping("/invoices/{id}/file")
+    ResponseEntity<byte[]> download(@PathVariable long id) {
+        var file = service.file(id);
+        var disposition = ContentDisposition.attachment().filename(file.filename(), StandardCharsets.UTF_8).build();
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(file.mediaType()))
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .cacheControl(CacheControl.noStore()).body(file.content());
+    }
+
+    @DeleteMapping("/invoices/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(@PathVariable long id) {
+        service.delete(id);
+    }
+}

@@ -1,0 +1,66 @@
+<div class="top">
+  <h1>{{ t.title }}</h1>
+  <div class="actions">
+    <a class="button" routerLink="/carregar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
+      {{ t.upload }}
+    </a>
+    <a class="button primary" routerLink="/registar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>
+      {{ t.manual }}
+    </a>
+  </div>
+</div>
+@if (error()) {
+  <p role="alert">{{ error() }} <button (click)="retry()">{{ t.retry }}</button></p>
+} @else if (data(); as result) {
+  <section class="panel ledger">
+    <div class="row heading">
+      <span>{{ t.short.issuer }}</span><span>{{ t.short.number }}</span><span>{{ t.short.date }}</span>
+      <span>{{ t.fields.categories }}</span><span class="amount">{{ t.short.total }}</span><span></span>
+    </div>
+    @for (i of result.items; track i.id) {
+      <a class="row" [routerLink]="['/faturas', i.id]">
+        <strong>{{ i.issuer }}
+          @if (i.attached) {
+            <svg viewBox="0 0 24 24" role="img" [attr.aria-label]="t.short.file">
+              <path d="M20 11 11 20a6 6 0 0 1-8-8l10-10a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3l9-9"/>
+            </svg>
+          }
+        </strong>
+        <span>{{ i.number || '—' }}</span><span>{{ date(i.issueDate) }}</span>
+        <div class="chips">
+          @for (code of i.categories; track code) { <span>{{ labels.get(code) }}</span> }
+        </div>
+        <strong class="amount">{{ money(i.total) }}</strong><span class="arrow">›</span>
+      </a>
+    } @empty {
+      <div class="empty">
+        <svg width="186" height="142" viewBox="0 0 186 142" aria-hidden="true">
+          <ellipse cx="93" cy="127" rx="67" ry="5" fill="#e1eee9"/>
+          <path d="M42 96a53 53 0 1 1 104-10l-6 28H48Z" fill="#e6f4ee"/>
+          <g stroke="#156856" stroke-width="2" stroke-linejoin="round">
+            <path d="M37 78h110l-12-33H51Z" fill="#95cdbb"/>
+            <g transform="rotate(10 98 62)">
+              <path fill="#fff" d="M68 16h47l14 14v73H68Z"/>
+              <path d="M115 16v14h14" fill="#c1f89c"/>
+              <path d="M78 40h29m-29 9h40m-40 9h40m-40 9h20" stroke-linecap="round"/>
+            </g>
+            <path d="M37 78h36l7 10h25l7-10h35v38q0 7-7 7H44q-7 0-7-7Z" fill="#c2e9db"/>
+            <path d="M82 102h21" stroke-width="4" stroke-linecap="round"/>
+            <path d="m43 24 3 9 9 3-9 3-3 9-3-9-9-3 9-3Z" fill="#c1f89c"/>
+            <path d="M153 43v14m-7-7h14M21 83h8m-4-4v8"/>
+          </g>
+        </svg>
+        <h2>{{ t.empty }}</h2><p>{{ t.start }}</p>
+      </div>
+    }
+  </section>
+  @if (page() || result.more) {
+    <div class="actions pagination">
+      @if (page()) { <a class="button" routerLink="/" [queryParams]="{p: page()-1}">{{ t.previous }}</a> }
+      {{ t.page }} {{ page()+1 }}
+      @if (result.more) { <a class="button" routerLink="/" [queryParams]="{p: page()+1}">{{ t.next }}</a> }
+    </div>
+  }
+} @else { <p role="status">{{ t.loading }}</p> }

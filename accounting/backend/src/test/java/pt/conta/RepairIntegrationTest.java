@@ -115,6 +115,20 @@ class RepairIntegrationTest {
     assertThat(jdbc.queryForObject("select count(*) from job where target_id=?",Integer.class,f.alert)).isEqualTo(1);assertNoMoney();
   }
 
+  @Test void automaticInvoiceExtractionBlocksNewRepairUntilItEnds() throws Exception {
+    var f = fixture();
+    var doc = store.get(SourceDocument.class, f.doc);
+    queue.enqueue("AI_EXTRACT_DOCUMENT", doc.id, doc.version, "{}");
+
+    assertThatThrownBy(() -> controller.repair(f.alert))
+        .isInstanceOfSatisfying(DomainException.class, error -> assertThat(error.status).isEqualTo(409));
+    assertThat(queue.taskIds(f.alert)).isEmpty();
+
+    jdbc.update("update job set state='FAILED' where target_id=? and kind='AI_EXTRACT_DOCUMENT'", doc.id);
+    assertThat(controller.repair(f.alert).getStatusCode().value()).isEqualTo(202);
+    assertThat(queue.taskIds(f.alert)).hasSize(1);
+  }
+
   @Test void dismissalKeepsReviewAndSuppressesOnlyPreviouslyDismissedConcerns() {
     UUID invoice = (UUID) book.saveInvoice(null, valid()).get("id");
     var first = review.open(null, "invoice", invoice, "TEST_CONCERN", "Questão anterior");
@@ -228,6 +242,10 @@ class RepairIntegrationTest {
     UUID id = (UUID) item.get("id");
     var alert = review.openFor("invoice", id).orElseThrow();
     review.open(doc.id, "invoice", id, "EXTRACTION_REVIEW", "Confirma a referência");
+    assertThatThrownBy(() -> controller.repair(alert.id))
+        .isInstanceOfSatisfying(DomainException.class, error -> assertThat(error.status).isEqualTo(409));
+    assertThat(queue.taskIds(alert.id)).isEmpty();
+    jdbc.update("update job set state='DONE' where target_id=? and kind='REVIEW_INVOICE'", id);
     var claim = request(new Fixture(doc.id, alert.id));
     var snapshot = repairs.begin(claim);
     assertThat(snapshot.concerns()).extracting(Alert.Concern::message).contains("Confirma a referência");

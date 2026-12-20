@@ -1071,7 +1071,11 @@
     </div>
   </main>
 </div>
-} @if(editor();as data){
+}
+<ng-template #invoiceAiStatus>
+  @if(automaticAiStatus();as message){<p class="notice" role="status">{{message}}</p>}
+</ng-template>
+@if(editor();as data){
 <div class="modal-backdrop" (keydown.escape)="!working() && closeRoute()">
   <section
     class="dialog wide"
@@ -1113,9 +1117,11 @@
           @if(recordKind!=='INVOICE' && data.reviewIssues?.length){<ul>@for(issue of data.reviewIssues;track $index){<li>{{issue}}</li>}</ul>}@else{<p>Confirma os dados e escolhe Validar e guardar.</p>}
           @if(data.documentId){<small>{{sourceName(data.documentId)}} · A validação aplica-se apenas a este item.</small>}
         </div>}
+        <ng-container *ngTemplateOutlet="invoiceAiStatus" />
         @if(recordRepairAlert();as alert){
           @if(alert.status==='OPEN' && !alert.dismissedAt && recordAlertDocument();as source){
             <repair-panel [alert]="alert" [document]="source" [progress]="repairProgress()" [edits]="reviewEdits()"
+              [automaticAiActive]="automaticAiState() !== null" (requestConflict)="refreshEditorDetails()"
               [stageOnly]="true" (updated)="updateRecordAlert($event)" (apply)="stageRecordRepair($event)"
               (newAnalysis)="startNewRecordAnalysis()" (inspect)="inspectRepair($event)" />
           }
@@ -1292,8 +1298,10 @@
         }}
       </div>
       <div class="editable-fields">
+        <ng-container *ngTemplateOutlet="invoiceAiStatus" />
         @if(activeAlert();as alert){
         <repair-panel [alert]="alert" [document]="doc" [progress]="repairProgress()" [edits]="reviewEdits()"
+          [automaticAiActive]="automaticAiState() !== null" (requestConflict)="refreshEditorDetails()"
           (updated)="repairUpdated($event)" (apply)="applyProposal($event)" (inspect)="inspectRepair($event)" />
         } @if(doc.draft?.issues?.length){
         <details class="notice" open>

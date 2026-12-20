@@ -6,6 +6,7 @@ import java.io.*;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import pt.conta.ai.InvoiceAiActivity;
 import pt.conta.audit.AuditService;
 import pt.conta.bank.BankAccount;
 import pt.conta.jobs.JobQueue;
@@ -21,6 +22,7 @@ public class DocumentService {
   private final AuditService audit;
   private final DocumentRepository repository;
   private final SourceDeletion deletion;
+  private final InvoiceAiActivity invoiceAi;
 
   public DocumentService(
       Store store,
@@ -28,7 +30,7 @@ public class DocumentService {
       AccountingProperties properties,
       JobQueue jobs,
       AuditService audit,
-      DocumentRepository repository, SourceDeletion deletion) {
+      DocumentRepository repository, SourceDeletion deletion, InvoiceAiActivity invoiceAi) {
     this.store = store;
     this.storage = storage;
     this.properties = properties;
@@ -36,6 +38,7 @@ public class DocumentService {
     this.audit = audit;
     this.repository = repository;
     this.deletion = deletion;
+    this.invoiceAi = invoiceAi;
   }
 
   public SourceDocument active(UUID id) {
@@ -136,6 +139,8 @@ public class DocumentService {
         d.pages,
         "status",
         d.status,
+        "automaticAiState",
+        invoiceAi.forDocument(d),
         "accountId",
         d.accountId,
         "batchId",

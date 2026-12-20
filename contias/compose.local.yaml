@@ -1,0 +1,14 @@
+name: contias-local
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: contias
+      POSTGRES_USER: contias
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-contias-local}
+    ports:
+      - "127.0.0.1:15442:5432"
+    volumes:
+      - data:/var/lib/postgresql/data
+volumes:
+  data: {}

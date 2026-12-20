@@ -8,11 +8,13 @@ import java.util.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.*;
 import org.springframework.transaction.annotation.Transactional;
 import pt.conta.bank.*;
 import pt.conta.document.*;
 import pt.conta.invoice.*;
+import pt.conta.jobs.JobQueue;
 import pt.conta.ledger.*;
 import pt.conta.reconciliation.*;
 import pt.conta.review.*;
@@ -36,6 +38,8 @@ class PendingRecordsIntegrationTest {
   @Autowired RepairService repairs;
   @Autowired pt.conta.api.FinanceController finance;
   @Autowired ReconciliationService reconciliation;
+  @Autowired JobQueue queue;
+  @Autowired JdbcTemplate jdbc;
   UUID account;
   @BeforeEach void setup(){var a=new BankAccount();a.name="Pending test";account=store.add(a).id;}
   private Map<String,Object> invoice(String date,String number,String total,boolean validate) {
@@ -69,6 +73,43 @@ class PendingRecordsIntegrationTest {
   private List<BankMovement> movements(SourceDocument d){return store.all(BankMovement.class).stream().filter(m->d.id.equals(m.documentId)&&!m.deleted).toList();}
   private Map<String,Object> edit(Invoice i,boolean validate){var input=new LinkedHashMap<>(book.invoiceView(i));input.put("validate",validate);return input;}
   private Map<String,Object> edit(BankMovement m,boolean validate){var input=new LinkedHashMap<>(book.movementView(m));input.put("validate",validate);return input;}
+
+  @Test void importedInvoiceShowsCurrentAutomaticWorkIndependentlyOfOtherInvoices() {
+    var first = importPendingInvoice("FIRST.pdf");
+    var second = importPendingInvoice("SECOND.pdf");
+    var invoice = invoices(second).getFirst();
+    setJobState(first.id, "AI_EXTRACT_DOCUMENT", "RUNNING");
+    setJobState(invoice.id, "REVIEW_INVOICE", "WAITING");
+
+    assertThat(finance.invoice(invoice.id)).containsEntry("automaticAiState", "QUEUED");
+    assertThat(documents.view(second)).containsEntry("automaticAiState", "QUEUED");
+    setJobState(second.id, "AI_EXTRACT_DOCUMENT", "RUNNING");
+    assertThat(finance.invoice(invoice.id)).containsEntry("automaticAiState", "RUNNING");
+
+    setJobState(second.id, "AI_EXTRACT_DOCUMENT", "DONE");
+    assertThat(finance.invoice(invoice.id)).containsEntry("automaticAiState", "WAITING");
+    assertThat(documents.view(second)).containsEntry("automaticAiState", "WAITING");
+
+    setJobState(invoice.id, "REVIEW_INVOICE", "FAILED");
+    queue.enqueue("AI_EXTRACT_DOCUMENT", second.id, second.version - 1, "{}");
+    queue.enqueue("REVIEW_INVOICE_CATEGORIES", invoice.id, invoice.version, "{}");
+    assertThat(finance.invoice(invoice.id)).containsEntry("automaticAiState", null);
+    assertThat(documents.view(second)).containsEntry("automaticAiState", null);
+    queue.enqueue("REVIEW_DOCUMENT", second.id, second.version, "{}");
+    assertThat(finance.invoice(invoice.id)).containsEntry("automaticAiState", "QUEUED");
+  }
+
+  private SourceDocument importPendingInvoice(String filename) {
+    var document = source("INVOICE", filename);
+    store.flush();
+    var converted = new DocumentConverter.Converted("Original reference text", 1, map("pages", List.of()), "TEST");
+    publisher.extracted(document.id, document.version, converted, receipt(filename, null, "100.00"), true);
+    return document;
+  }
+
+  private void setJobState(UUID target, String kind, String state) {
+    assertThat(jdbc.update("update job set state=? where target_id=? and kind=?", state, target, kind)).isEqualTo(1);
+  }
 
   @Test
   void legacyDueDateWritesAreIgnoredAndNeverSupplyTheInvoiceDate() {

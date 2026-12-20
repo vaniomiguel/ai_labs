@@ -8,7 +8,7 @@ import { MatButtonModule } from "@angular/material/button";
 import { MatSnackBar, MatSnackBarModule } from "@angular/material/snack-bar";
 import { A11yModule } from "@angular/cdk/a11y";
 import { AiExecutionItem, AlertView, Api, Classification, contextUsagePercent, contextWarningLabels, DocumentAttempt, euros, errorMessage, labels, JobCounts, JobItem, JobPage, ReconciliationEntry, ReconciliationPage, RepairApplyRequest, RepairPreview, ReviewableRecord } from "./api";
-import type { AuditEvent, CategoryConfirmation, DeletionImpact, DeletionTarget } from "./api";
+import type { AuditEvent, AutomaticAiState, CategoryConfirmation, DeletionImpact, DeletionTarget } from "./api";
 import { AppliedFilters } from "./applied-filters";
 import { FinancialFilterBar } from "./financial-filters";
 import { DEFAULT_CATALOG_FILTERS, defaultFinancialFilters, financialQuery, initialFinancialFilters, isFinancialFilterView } from "./workspace-filters";
@@ -38,7 +38,13 @@ function isVisibleOpenAlert(alert: AlertView): boolean {
 }
 interface RecordAlertSource {
   id: string; version: number; kind: string; mediaType: string; draft: Record<string, unknown>;
+  automaticAiState?: AutomaticAiState | null;
 }
+const AUTOMATIC_AI_STATUS: Record<AutomaticAiState, string> = {
+  QUEUED: "Assistência por IA em fila",
+  RUNNING: "Assistência por IA em curso",
+  WAITING: "Assistência por IA a aguardar modelo",
+};
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const EMPTY_RECONCILIATION_PAGE: ReconciliationPage = { items: [], total: 0, page: 0, size: 100 };
 
@@ -181,11 +187,18 @@ export class AppComponent implements OnDestroy {
   private readonly recordFields = viewChild<FieldsEditor>("recordFields");
   readonly invoiceValidation = new InvoiceEditorValidation(this.api);
   readonly editorClassification = signal<Classification | null>(null);
-  private editorClassificationRequest = 0;
+  private recordDetailsRequest = 0;
+  readonly automaticAiState = signal<AutomaticAiState | null>(null);
+  readonly automaticAiStatus = computed(() => {
+    const state = this.automaticAiState();
+    return state ? AUTOMATIC_AI_STATUS[state] : null;
+  });
+  private documentAiRequest = 0;
   readonly categoryTarget = signal<{type:"invoice"|"movement";record:any}|null>(null);
   readonly reviewDocument = signal<any>(null);
   readonly activeAlert = signal<AlertView | null>(null);
   private readonly invoiceEditRepairAlert = signal<AlertView | null>(null);
+  private invoiceEditRepairRequest = 0;
   readonly recordRepairAlert = computed(() => this.activeAlert() ?? this.invoiceEditRepairAlert());
   readonly invoiceEditRepairError = signal("");
   readonly showsRecordCategories = computed(() => Boolean(this.editor()?.id)
@@ -457,6 +470,7 @@ export class AppComponent implements OnDestroy {
     this.editor.set(null);
     this.invoiceValidation.reset();
     this.editorClassification.set(null);
+    this.automaticAiState.set(null);
     this.reviewDocument.set(null);
     this.activeAlert.set(null);
     this.invoiceEditRepairAlert.set(null);
@@ -512,7 +526,7 @@ export class AppComponent implements OnDestroy {
   /** Reloads server-derived amounts; the browser never calculates financial balances. */
   async refresh(refreshGroup = true) {
     if (refreshGroup && this.routeKind() === "group") void this.refreshGroup();
-    void this.refreshRecordClassification();
+    void this.refreshEditorDetails();
     const view = this.view();
     if (view === "processing") return this.loadProcessing();
     if (view === "assistant") return this.loadAssistant();
@@ -775,11 +789,13 @@ export class AppComponent implements OnDestroy {
     const suspended = this.suspendedEditor?.url === this.router.url ? this.suspendedEditor : undefined;
     this.suspendedEditor = undefined;
     this.stagedRecordRepair = suspended?.repair;
+    const { automaticAiState, ...draft } = record;
     this.editorClassification.set(record.classification ?? null);
+    this.automaticAiState.set(kind === "INVOICE" ? automaticAiState ?? null : null);
     this.editor.set(suspended ? {
       ...suspended.draft, categories: record.categories, categoryDetails: record.categoryDetails,
       classification: record.classification,
-    } : structuredClone(record));
+    } : structuredClone(draft));
     const alert = this.activeAlert();
     const validationAlert = alert?.status === "OPEN" && (alert.concerns ?? [alert]).some(
       concern => isInvoiceValidationConcern(concern.code));
@@ -793,22 +809,32 @@ export class AppComponent implements OnDestroy {
 
   private async loadInvoiceEditRepair(record: ReviewableRecord, request: number) {
     const documentId = record.documentId;
-    if (!documentId || record.manuallyConfirmed || !this.isCurrentInvoiceEditor(record, request)) return;
+    const repairRequest = ++this.invoiceEditRepairRequest;
+    const isCurrent = () => repairRequest === this.invoiceEditRepairRequest && this.isCurrentInvoiceEditor(record, request);
+    if (!isCurrent()) return;
+    if (!documentId || record.manuallyConfirmed) {
+      this.invoiceEditRepairAlert.set(null);
+      return;
+    }
     try {
       const alerts = await this.api.get<AlertView[]>("/alerts");
+      if (!isCurrent()) return;
       const alert = alerts.find(candidate => candidate.entityType === "invoice" && candidate.entityId === record.id
         && candidate.documentId === documentId && isVisibleOpenAlert(candidate));
-      if (!alert || !this.isCurrentInvoiceEditor(record, request)) return;
-
-      const source = await this.api.get<RecordAlertSource>("/documents/" + documentId);
-      if (source.kind !== "INVOICE" || !this.isCurrentInvoiceEditor(record, request)) return;
-      this.alertSource.set(source);
-      this.invoiceEditRepairAlert.set(alert);
+      await this.setInvoiceEditRepair(alert, documentId, isCurrent);
     } catch {
-      if (this.isCurrentInvoiceEditor(record, request)) {
+      if (isCurrent()) {
         this.invoiceEditRepairError.set("Não foi possível carregar a correção por IA.");
       }
     }
+  }
+
+  private async setInvoiceEditRepair(alert: AlertView | undefined, documentId: string, isCurrent: () => boolean) {
+    const source = alert ? await this.api.get<RecordAlertSource>("/documents/" + documentId) : null;
+    if (!isCurrent()) return;
+    if (source?.kind === "INVOICE") this.alertSource.set(source);
+    this.invoiceEditRepairAlert.set(source?.kind === "INVOICE" ? alert ?? null : null);
+    this.invoiceEditRepairError.set("");
   }
 
   private isCurrentInvoiceEditor(record: ReviewableRecord, request: number) {
@@ -816,17 +842,45 @@ export class AppComponent implements OnDestroy {
     return request === this.routeRequest && draft?.id === record.id && draft.documentId === record.documentId;
   }
 
-  private async refreshRecordClassification() {
+  refreshEditorDetails() {
+    if (this.reviewDocument()?.kind === "INVOICE") return this.refreshDocumentAiActivity();
+    return this.refreshRecordDetails();
+  }
+
+  private async refreshRecordDetails() {
     const id = this.editor()?.id;
     if (!id || !this.showsRecordCategories()) return;
     if (this.recordKind === "INVOICE" && this.routeKind() === "edit") {
       void this.loadRecordTimeline("INVOICE", id).catch(() => undefined);
     }
     const editorRequest = this.editorRequest;
-    const request = ++this.editorClassificationRequest;
+    const request = ++this.recordDetailsRequest;
     const record = await this.fetchRecord(this.recordKind, id).catch(() => null);
-    if (!record || editorRequest !== this.editorRequest || request !== this.editorClassificationRequest) return;
+    if (!record || editorRequest !== this.editorRequest || request !== this.recordDetailsRequest) return;
     this.editorClassification.set(record.classification ?? null);
+    await this.updateInvoiceAiActivity(record, request);
+  }
+
+  private async updateInvoiceAiActivity(record: ReviewableRecord, detailsRequest: number) {
+    const routeRequest = this.routeRequest;
+    if (this.recordKind !== "INVOICE" || !this.isCurrentInvoiceEditor(record, routeRequest)) return;
+    const next = record.automaticAiState ?? null;
+    const finished = this.automaticAiState() !== null && next === null;
+    if (finished && this.routeKind() === "edit") {
+      await this.loadInvoiceEditRepair(record, routeRequest);
+      if (detailsRequest !== this.recordDetailsRequest || !this.isCurrentInvoiceEditor(record, routeRequest)) return;
+    }
+    this.automaticAiState.set(next);
+  }
+
+  private async refreshDocumentAiActivity() {
+    const { id } = this.reviewDocument();
+    const routeRequest = this.routeRequest;
+    const request = ++this.documentAiRequest;
+    const source = await this.api.get<RecordAlertSource>("/documents/" + id).catch(() => null);
+    if (source && routeRequest === this.routeRequest && request === this.documentAiRequest) {
+      this.automaticAiState.set(source.automaticAiState ?? null);
+    }
   }
 
   private async loadRecordTimeline(kind: RecordKind, id: string) {
@@ -957,7 +1011,7 @@ export class AppComponent implements OnDestroy {
     } catch (error) {
       if (categoryConfirmation && error instanceof HttpErrorResponse && error.status === 409
           && request === this.editorRequest) {
-        await this.refreshRecordClassification();
+        await this.refreshRecordDetails();
       }
       throw error;
     }
@@ -989,6 +1043,7 @@ export class AppComponent implements OnDestroy {
       if (request !== this.editorRequest) return;
       this.invoiceEditRepairAlert.set(null);
       this.invoiceEditRepairError.set("");
+      this.automaticAiState.set(null);
       this.alertSource.set(null);
       this.stagedRecordRepair = undefined;
       this.editor.set({ ...this.editor(), documentId: docs[0].id, documentVersion: docs[0].version });
@@ -1019,6 +1074,7 @@ export class AppComponent implements OnDestroy {
     if (source.kind === "STATEMENT" || source.kind === "MOVEMENT") await this.loadEditorAccounts(request);
     if (request !== this.routeRequest) return;
     this.activeAlert.set(alert);
+    this.automaticAiState.set(source.kind === "INVOICE" ? source.automaticAiState ?? null : null);
     this.reviewDocument.set(source);
     this.documentAttempts.set(attempts);
   }
@@ -1218,6 +1274,8 @@ export class AppComponent implements OnDestroy {
           const local=before.find((row:any)=>key(row,!choices.draft?.[collection])===id);
           if(local&&!choices.selectedItems.includes(id))Object.assign(after[n],local);
         }
+        ++this.documentAiRequest;
+        this.automaticAiState.set(result.kind === "INVOICE" ? result.automaticAiState ?? null : null);
         this.reviewDocument.set(result);
         if(choices.validate)this.activeAlert.set(null);
         else {
@@ -1499,7 +1557,7 @@ export class AppComponent implements OnDestroy {
         this.counts.set(next);
         clearTimeout(this.refreshTimer);
         this.refreshTimer = setTimeout(() => {
-          if (this.view() === "assistant") void this.run(() => this.loadExecutionHistory());
+          if (this.view() === "assistant" && !this.editor() && !this.reviewDocument()) void this.run(() => this.loadExecutionHistory());
           else void this.refresh();
         }, 800);
       }

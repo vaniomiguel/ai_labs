@@ -7,6 +7,7 @@ import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import pt.conta.ai.InvoiceAiActivity;
 import pt.conta.bank.BankMovement;
 import pt.conta.document.*;
 import pt.conta.invoice.*;
@@ -44,11 +45,13 @@ public class RepairService {
   private final FieldProtection protection;
   private final DocumentPublisher publisher;
   private final ReviewService review;
+  private final InvoiceAiActivity invoiceAi;
 
   public RepairService(Store store, JdbcTemplate jdbc, JobQueue jobs, BookkeepingService book,
-      FieldProtection protection, DocumentPublisher publisher, ReviewService review) {
+      FieldProtection protection, DocumentPublisher publisher, ReviewService review, InvoiceAiActivity invoiceAi) {
     this.store=store; this.jdbc=jdbc; this.jobs=jobs; this.book=book;this.protection=protection;this.publisher=publisher;
     this.review = review;
+    this.invoiceAi = invoiceAi;
   }
 
   public Map<String,Object> request(UUID id) {
@@ -61,9 +64,19 @@ public class RepairService {
     var current=latest(id);
     if (current!=null && active(current) && ((Number)current.get("target_version")).longValue()==alert.version
         && sourceVersion(current,doc.version)==doc.version) return view(alert,current);
+    if (automaticInvoiceWork(alert, doc) != null)
+      throw new DomainException(409, "A assistência por IA desta fatura ainda está em processamento.");
     alert.proposal=null; alert.updatedAt=Instant.now(); store.flush();
     jobs.enqueue("REPAIR_ALERT",id,alert.version,Json.write(map("sourceVersion",doc.version,"documentId",doc.id)));
     return view(alert,latest(id));
+  }
+
+  private String automaticInvoiceWork(Alert alert, SourceDocument document) {
+    return switch (alert.entityType) {
+      case "invoice" -> invoiceAi.forInvoice(store.get(Invoice.class, alert.entityId));
+      case "document" -> invoiceAi.forDocument(document);
+      case null, default -> null;
+    };
   }
 
   @Transactional(readOnly=true)

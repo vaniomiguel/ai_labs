@@ -1,5 +1,5 @@
 import { expect, test, Page } from "@playwright/test";
-import type { Classification } from "../src/api";
+import type { AutomaticAiState, Classification } from "../src/api";
 
 const docId="e245b1ab-5314-4ad8-a91f-c75510592001",alertId="e245b1ab-5314-4ad8-a91f-c75510592002",jobId="e245b1ab-5314-4ad8-a91f-c75510592003";
 const recordId = "e245b1ab-5314-4ad8-a91f-c75510592004";
@@ -10,13 +10,20 @@ async function setup(
   page: Page,
   initial: any = {supplier:"",issuedOn:null,total:null,currency:"EUR",type:"INVOICE",lines:[],categories:[]},
   entry: RepairEntry = "document",
+  automaticAiState: AutomaticAiState | null = null,
 ) {
   const itemReview = entry !== "document";
   const csrf=await(await page.request.get("/api/v1/csrf")).json();
   expect((await page.request.post("/api/v1/session",{form:{username:"gestor",password:"conta-e2e-dev"},headers:{"X-XSRF-TOKEN":csrf.token}})).ok()).toBeTruthy();
   const document={id:docId,version:0,filename:"Fatura-correção.pdf",kind:"INVOICE",status:"OPEN",mediaType:"text/plain",text:"Documento sintético completo",pages:1,layout:{},draft:initial};
-  const state:any={alert:{id:alertId,version:0,documentId:docId,entityType:"document",entityId:docId,code:"INVALID_INVOICE",message:"Falta a data da fatura; Falta o fornecedor",status:"OPEN",proposal:null,repair:null},posts:0,gets:0,applies:0};
+  const state:any={alert:{id:alertId,version:0,documentId:docId,entityType:"document",entityId:docId,code:"INVALID_INVOICE",message:"Falta a data da fatura; Falta o fornecedor",status:"OPEN",proposal:null,repair:null},posts:0,gets:0,applies:0,automaticAiState};
   const reply=(route:any,value:any,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(value)});
+  if (automaticAiState) {
+    await page.route("**/api/v1/events", route => route.fulfill({
+      contentType: "text/event-stream",
+      body: `retry: 300\nevent: progress\ndata: ${JSON.stringify({revision: String(state.automaticAiState), jobs: state.automaticAiState ? 1 : 0, alerts: 1})}\n\n`,
+    }));
+  }
   if (itemReview) {
     Object.assign(state.alert, {
       entityType: "invoice", entityId: recordId,
@@ -33,7 +40,7 @@ async function setup(
       }
       return reply(route, {
         ...document.draft.invoices[0], version: 0, documentId: docId, documentVersion: document.version,
-        reviewStatus: "OPEN", classification: state.classification,
+        reviewStatus: "OPEN", classification: state.classification, automaticAiState: state.automaticAiState,
       });
     });
     await page.route("**/api/v1/audit/invoices/" + recordId, route => reply(route, []));
@@ -53,7 +60,7 @@ async function setup(
     });
   }
   await page.route("**/api/v1/alerts",route=>reply(route,[state.alert]));
-  await page.route("**/api/v1/documents/"+docId,route=>reply(route,document));
+  await page.route("**/api/v1/documents/"+docId, route => reply(route, { ...document, automaticAiState: state.automaticAiState }));
   await page.route("**/api/v1/documents/"+docId+"/attempts",route=>reply(route,state.attempts ?? []));
   await page.route("**/api/v1/alerts/"+alertId,route=>{state.gets++;return reply(route,state.alert);});
   state.task=(status:string,outcome:string|null=null,extra:any={})=>{
@@ -114,6 +121,47 @@ async function setup(
   if (entry !== "invoice-edit") await page.goto("/");
   await open();return {state,open,dialog};
 }
+
+for (const entry of ["invoice-edit", "record-alert", "document"] as const) {
+  test(`automatic invoice assistance hides the correction request in ${entry}`, async ({ page }) => {
+    const invoice = { ...valid(), id: recordId };
+    const draft = entry === "document" ? invoice : { invoices: [invoice] };
+    const { state, dialog } = await setup(page, draft, entry, "QUEUED");
+    const request = dialog.getByRole("button", { name: "✧ Pedir tentativa de correção à IA", exact: true });
+    const supplier = dialog.getByLabel("Fornecedor", { exact: true });
+
+    await expect(dialog.getByText("Assistência por IA em fila", { exact: true })).toBeVisible();
+    await expect(request).toHaveCount(0);
+    await supplier.fill("Fornecedor local");
+
+    state.automaticAiState = "RUNNING";
+    await expect(dialog.getByText("Assistência por IA em curso", { exact: true })).toBeVisible();
+    await expect(request).toHaveCount(0);
+
+    state.automaticAiState = "WAITING";
+    await expect(dialog.getByText("Assistência por IA a aguardar modelo", { exact: true })).toBeVisible();
+    await expect(request).toHaveCount(0);
+
+    state.automaticAiState = null;
+    await expect(request).toBeEnabled();
+    await expect(supplier).toHaveValue("Fornecedor local");
+    expect(state.posts).toBe(0);
+  });
+}
+
+test("a correction conflict refreshes automatic assistance status", async ({ page }) => {
+  const { state, dialog } = await setup(page, { invoices: [{ ...valid(), id: recordId }] }, "invoice-edit");
+  await page.route(`**/api/v1/alerts/${alertId}/ai`, route => {
+    state.automaticAiState = "QUEUED";
+    return route.fulfill({ status: 409, json: { detail: "A assistência por IA desta fatura ainda está em processamento." } });
+  });
+  const request = dialog.getByRole("button", { name: "✧ Pedir tentativa de correção à IA", exact: true });
+
+  await request.click();
+
+  await expect(dialog.getByText("Assistência por IA em fila", { exact: true })).toBeVisible();
+  await expect(request).toHaveCount(0);
+});
 
 test("invoice edit stages AI corrections, keeps manual edits and saves only this invoice", async ({ page }) => {
   const invoice = { ...valid(), id: recordId, supplier: "", number: "NÚMERO ORIGINAL" };
@@ -315,6 +363,7 @@ test("request shows a spinner immediately and the proposal arrives automatically
   await expect(dialog.getByRole("button",{name:"A enviar pedido…",exact:true})).toBeDisabled();
   await expect(dialog.getByRole("progressbar",{name:"A enviar pedido",exact:true})).toBeVisible();release();
   await expect(dialog.locator(".repair-status")).toContainText("Em fila");state.task("RUNNING");
+  await expect(dialog.getByRole("button", { name: "Pedir nova análise à IA", exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("progressbar",{name:"A analisar",exact:true})).toBeVisible({timeout:7000});
   await dialog.getByLabel("Fornecedor",{exact:true}).fill("Fornecedor editado localmente");
   await page.screenshot({path:testInfo.outputPath("repair-processing.png"),fullPage:true});

@@ -77,7 +77,7 @@ public class FinanceController {
   public Map<String, Object> invoice(@PathVariable UUID id) {
     var invoice = store.get(Invoice.class, id);
     if (invoice.deleted) throw DomainException.missing();
-    return book.invoiceView(invoice);
+    return book.invoiceDetail(invoice);
   }
 
   /** Validates a new invoice's current editor values without saving a draft. */

@@ -188,6 +188,7 @@ test('undated pending invoices are visible in both lists and validate without lo
   await page.screenshot({path:testInfo.outputPath('pending-reconciliation.png'),fullPage:true});
   await expect(entry).toContainText('100,00 €');await entry.getByRole('button',{name:'Rever e validar',exact:true}).click();
   let dialog=page.getByRole('dialog',{name:'Editar registo',exact:true});await expect(dialog).toContainText('fora dos cálculos');
+  await expect(dialog.getByText('Assistência por IA em fila', {exact: true})).toBeVisible();
   await expect(dialog.getByRole('region', {name: 'Correção por IA', exact: true})).toHaveCount(0);
   await dialog.getByRole('button',{name:'Fechar editor',exact:true}).click();
   await openSection(page,'▤ Faturas');await setYear(page,2070);const invoice=page.locator('tr').filter({hasText:'E2E-UNDATED-INVOICE'});
@@ -195,7 +196,9 @@ test('undated pending invoices are visible in both lists and validate without lo
   dialog=page.getByRole('dialog',{name:'Editar registo',exact:true});await dialog.getByLabel('Data de emissão',{exact:true}).fill('2070-01-01');
   await dialog.getByLabel('Data de emissão',{exact:true}).blur();
   await expect(dialog.getByLabel('Vencimento',{exact:true})).toHaveCount(0);
+  const save = page.waitForRequest(request => request.method() === 'PUT' && request.url().endsWith('/api/v1/invoices/' + row.id));
   await dialog.getByRole('button',{name:'Validar e guardar',exact:true}).click();await expect(dialog).not.toBeVisible();
+  expect((await save).postDataJSON()).not.toHaveProperty('automaticAiState');
   const saved=await get(page,'/invoices/'+row.id);expect(saved).toMatchObject({reviewStatus:'CORRECTED',issuedOn:'2070-01-01'});expect(saved).not.toHaveProperty('dueOn');await expect(page.getByLabel('Ano',{exact:true})).toHaveValue('2070');
   await expect(invoice.getByRole('button',{name:'Rever e validar',exact:true})).toHaveCount(0);
   await page.screenshot({path:testInfo.outputPath('pending-invoice-validated.png'),fullPage:true});
@@ -208,7 +211,8 @@ test('source filename identifies an invoice with missing fields and opens its or
   const row=page.locator('tr').filter({hasText:'E2E-Incomplete-original.pdf'});await expect(row).toContainText('Por validar');
   await row.getByRole('button',{name:'Rever e validar',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Editar registo',exact:true});
   await expect(dialog.locator('source-pdf')).toBeVisible();await expect(dialog.locator('source-pdf canvas')).toBeVisible({timeout:15000});
-  await expect(dialog.getByRole('button', {name: '✧ Pedir tentativa de correção à IA', exact: true})).toBeVisible();
+  await expect(dialog.getByText('Assistência por IA em fila', {exact: true})).toBeVisible();
+  await expect(dialog.getByRole('button', {name: '✧ Pedir tentativa de correção à IA', exact: true})).toHaveCount(0);
   await expect(dialog).toContainText('Falta a data');await expect(dialog).toContainText('Falta o fornecedor');await expect(dialog).toContainText('apenas a este item');
   await dialog.getByLabel('Fornecedor',{exact:true}).fill('Fornecedor corrigido');await dialog.getByLabel('Data de emissão',{exact:true}).fill('2016-01-01');await dialog.getByLabel('Total com IVA',{exact:true}).fill('56.64');
   await dialog.getByRole('button',{name:'Validar e guardar',exact:true}).click();await expect(dialog).not.toBeVisible();

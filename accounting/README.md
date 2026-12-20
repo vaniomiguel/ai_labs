@@ -1,4 +1,4 @@
-# Conta
+java# Conta
 
 Aplicação independente para despesas, documentos, reconciliação bancária e saldo do gestor. Os projetos AI Labs existentes não são alterados nem carregados por esta aplicação.
 

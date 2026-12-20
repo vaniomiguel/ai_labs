@@ -1,0 +1,82 @@
+<a routerLink="/" class="back">← {{ t.back }}</a>
+<div class="top"><h1>{{ t[mode] }}</h1><small>{{ t.required }}</small></div>
+@if (ready()) {
+  <form [formGroup]="form" (ngSubmit)="save()">
+    <fieldset [disabled]="busy()">
+      <section class="panel">
+        <h2>{{ t.invoice }}</h2>
+        <div class="grid">
+          <label class="wide">{{ t.fields.issuer }} *
+            <input formControlName="issuer" required>
+            @if (fields.issuer.touched && fields.issuer.invalid) { <small>{{ t.errors.issuer }}</small> }
+          </label>
+          <label>{{ t.fields.taxId }}
+            <input formControlName="taxId">
+            @if (fields.taxId.touched && fields.taxId.invalid) { <small>{{ t.errors.taxId }}</small> }
+          </label>
+          <label>{{ t.fields.number }}<input formControlName="number"></label>
+          <label>{{ t.fields.issueDate }} *
+            <input type="date" formControlName="issueDate" required>
+            @if (fields.issueDate.touched && fields.issueDate.invalid) { <small>{{ t.errors.issueDate }}</small> }
+          </label>
+          <label>{{ t.fields.total }} *
+            <input inputmode="decimal" formControlName="total" placeholder="0,00" required>
+            @if (fields.total.touched && fields.total.invalid) { <small>{{ t.errors.total }}</small> }
+          </label>
+          <label class="full">{{ t.fields.description }} *
+            <textarea rows="2" formControlName="description" required></textarea>
+            @if (fields.description.touched && fields.description.invalid) { <small>{{ t.errors.description }}</small> }
+          </label>
+        </div>
+      </section>
+      <section class="panel">
+        <h2>{{ t.fields.categories }} *</h2>
+        <p>{{ t.categoryHint }}</p>
+        <div class="chips">
+          @for (code of fields.categories.value; track code) {
+            <button type="button" (click)="toggle(code)">{{ code }} · {{ labels.get(code) }} ×</button>
+          }
+        </div>
+        @if (fields.categories.touched && fields.categories.invalid) { <small role="alert">{{ t.errors.categories }}</small> }
+        <div class="tree">
+          @for (group of groups; track group.code) {
+            <details>
+              <summary>{{ group.code }} · {{ group.label }}</summary>
+              @for (item of children.get(group.code); track item.code) {
+                <label class="choice" [class.nested]="item.parent !== group.code">
+                  <input type="checkbox" [checked]="fields.categories.value.includes(item.code)"
+                    [disabled]="ancestor(item.code)" (change)="toggle(item.code)">
+                  {{ item.code }} · {{ item.label }}
+                </label>
+              }
+            </details>
+          }
+        </div>
+      </section>
+      <section class="panel">
+        <h2>{{ t.document }}</h2>
+        <p>{{ t.formats }} {{ limit / 1048576 }} MB. {{ t.one }}</p>
+        <strong>{{ t.fields.file }} {{ upload ? '*' : '' }}</strong>
+        <div class="actions file">
+          <input #picker hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.webp" (change)="choose(picker)">
+          <button type="button" [class.invalid-file]="fileError" (click)="picker.click()">{{ t.choose }}</button>
+          <span>{{ file?.name || (!remove && original) || t.none }}</span>
+          @if (file || original || fileError) {
+            <button type="button" (click)="clearFile()">{{ fileError ? t.cancel : remove ? t.undo : t.remove }}</button>
+          }
+        </div>
+        @if (fileError) { <small role="alert">{{ fileError }}</small> }
+        <label>{{ t.fields.extractText }} {{ upload ? '*' : '' }}
+          <textarea formControlName="extractText" rows="5" [placeholder]="t.textHint" [required]="upload"></textarea>
+          @if (fields.extractText.touched && fields.extractText.invalid) { <small>{{ t.errors.extractText }}</small> }
+        </label>
+      </section>
+    </fieldset>
+    @if (error()) { <p role="alert">{{ error() }}</p> }
+    <div class="actions footer">
+      <a class="button" [routerLink]="id ? ['/faturas', id] : ['/']">{{ t.cancel }}</a>
+      <button class="primary" [disabled]="busy()">{{ busy() ? t.saving : t.save }}</button>
+    </div>
+  </form>
+} @else if (error()) { <p role="alert">{{ error() }}</p> }
+@else { <p role="status">{{ t.loading }}</p> }

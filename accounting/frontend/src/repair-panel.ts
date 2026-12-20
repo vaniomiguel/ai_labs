@@ -1,5 +1,6 @@
 import { Component, input, output, signal, inject, OnChanges, OnDestroy } from "@angular/core";
 import { CommonModule } from "@angular/common";
+import { HttpErrorResponse } from "@angular/common/http";
 import { MatButtonModule } from "@angular/material/button";
 import { MatProgressSpinnerModule } from "@angular/material/progress-spinner";
 import { Api, AlertView, FieldSuggestion, RepairApplyRequest, RepairPreview, euros, errorMessage } from "./api";
@@ -15,9 +16,11 @@ import { Api, AlertView, FieldSuggestion, RepairApplyRequest, RepairPreview, eur
         }@else{<strong>{{current()?.message || alert().message}}</strong>}
       }
       <div class="row-actions">
+        @if(requestVisible()){
         <button mat-stroked-button [attr.aria-busy]="submitting()" [disabled]="pending() || !actionable()" (click)="request()">
           @if(submitting()){<mat-spinner diameter="18" aria-label="A enviar pedido" />}{{submitting()?'A enviar pedido…':current()?.repair?'Pedir nova análise à IA':'✧ Pedir tentativa de correção à IA'}}
         </button>
+        }
         <button class="text-button" [disabled]="submitting()" (click)="refresh()">Atualizar proposta</button>
         @if(current()?.repair?.jobId){<button class="text-button" (click)="inspect.emit(current()!.repair!.jobId)">Ver processamento</button>}
       </div>
@@ -83,12 +86,14 @@ export class RepairPanel implements OnChanges, OnDestroy {
   readonly alert=input.required<AlertView>();
   readonly document=input.required<any>();
   readonly stageOnly=input(false);
+  readonly automaticAiActive = input(false);
   readonly progress=input("");
   readonly edits=input(0);
   readonly updated=output<AlertView>();
   readonly inspect=output<string>();
   readonly apply=output<RepairApplyRequest>();
   readonly newAnalysis = output<void>();
+  readonly requestConflict = output<void>();
   readonly current=signal<AlertView|null>(null);
   readonly preview=signal<RepairPreview|null>(null);
   readonly accepted=signal(new Set<string>());
@@ -109,6 +114,12 @@ export class RepairPanel implements OnChanges, OnDestroy {
     if(this.lastEdits!==this.edits()){this.lastEdits=this.edits();this.accepted.set(new Set());this.queuePreview();}
   }
   pending() {return this.submitting()||!!this.current()?.repair&&this.current()?.repair?.outcome!=="STALE"&&["QUEUED","RUNNING","WAITING"].includes(this.current()!.repair!.state);}
+  requestVisible() {
+    return !this.automaticAiActive() && (!this.invoiceCorrection() || this.submitting() || !this.pending());
+  }
+  private invoiceCorrection() {
+    return this.alert().entityType === "invoice" || this.document().kind === "INVOICE";
+  }
   status() {
     if(this.submitting())return "A enviar pedido…";
     const task=this.current()?.repair;if(!task)return "";
@@ -131,7 +142,7 @@ export class RepairPanel implements OnChanges, OnDestroy {
     finally{if(sequence===this.sequence){this.fetching=false;this.schedule();}}
   }
   async request() {
-    if(this.pending() || !this.actionable())return;
+    if(this.pending() || !this.actionable() || !this.requestVisible())return;
     clearTimeout(this.timer);const sequence=++this.sequence,id=this.alert().id;
     const previousJob = this.current()?.repair?.jobId;
     this.fetching=false;this.submitting.set(true);this.error.set("");
@@ -142,7 +153,14 @@ export class RepairPanel implements OnChanges, OnDestroy {
         this.accept(next);
       }
     }
-    catch(e){if(!this.destroyed&&sequence===this.sequence)this.error.set(errorMessage(e));}
+    catch (error) {
+      if (!this.destroyed && sequence === this.sequence) {
+        this.error.set(errorMessage(error));
+        if (error instanceof HttpErrorResponse && error.status === 409 && this.invoiceCorrection()) {
+          this.requestConflict.emit();
+        }
+      }
+    }
     finally{if(sequence===this.sequence){this.submitting.set(false);this.schedule();if(this.current()?.proposal?.draft&&!this.pending())this.queuePreview();}}
   }
   actionable() {

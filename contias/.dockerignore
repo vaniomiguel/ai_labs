@@ -1,0 +1,7 @@
+**/node_modules
+**/.angular
+**/target
+**/dist
+**/.DS_Store
+**/test-results
+.env

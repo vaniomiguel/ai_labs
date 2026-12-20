@@ -1,0 +1,8 @@
+.DS_Store
+target/
+dist/
+node_modules/
+.angular/
+.env
+test-results/
+playwright-report/

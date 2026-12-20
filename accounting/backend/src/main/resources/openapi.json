@@ -184,6 +184,9 @@
           "aiReview": {
             "$ref": "#/components/schemas/AiReview"
           },
+          "automaticAiState": {
+            "$ref": "#/components/schemas/AutomaticInvoiceAiState"
+          },
           "origin": {
             "type": [
               "string",
@@ -483,6 +486,12 @@
           }
         }
       },
+      "AutomaticInvoiceAiState": {
+        "type": ["string", "null"],
+        "enum": ["QUEUED", "RUNNING", "WAITING", null],
+        "readOnly": true,
+        "description": "Trabalho automático ativo para os dados atuais da fatura ou do original. Nulo quando não há trabalho ativo. Disponível na consulta individual."
+      },
       "AiReview": {
         "type": "object",
         "properties": {
@@ -767,6 +776,9 @@
               },
               "draft": {
                 "type": "object"
+              },
+              "automaticAiState": {
+                "$ref": "#/components/schemas/AutomaticInvoiceAiState"
               },
               "fieldProvenance": {
                 "type": "object",
@@ -2352,7 +2364,14 @@
         "summary": "Consultar dados",
         "responses": {
           "200": {
-            "description": "Operação concluída"
+            "description": "Fatura e estado do trabalho automático",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
           },
           "401": {
             "description": "Sessão necessária"
@@ -3633,7 +3652,14 @@
             "description": "Sessão necessária"
           },
           "409": {
-            "description": "Versão desatualizada"
+            "description": "Versão desatualizada ou assistência automática por IA ainda em processamento",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "422": {
             "description": "Regra de negócio não satisfeita",

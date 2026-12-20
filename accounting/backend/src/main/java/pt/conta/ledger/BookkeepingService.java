@@ -7,6 +7,7 @@ import java.time.*;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import pt.conta.ai.InvoiceAiActivity;
 import pt.conta.audit.AuditService;
 import pt.conta.bank.*;
 import pt.conta.document.SourceDocument;
@@ -37,6 +38,7 @@ public class BookkeepingService {
   private final AccountingProperties properties;
   private final JobQueue jobs;
   private final pt.conta.ai.AiReviewStatus aiReview;
+  private final InvoiceAiActivity invoiceAi;
 
   public BookkeepingService(
       Store store,
@@ -48,6 +50,7 @@ public class BookkeepingService {
       AccountingProperties properties,
       JobQueue jobs,
       pt.conta.ai.AiReviewStatus aiReview,
+      InvoiceAiActivity invoiceAi,
       pt.conta.category.CategoryService categories, SourceRecordSync sourceSync, FieldProtection protection) {
     this.protection = protection;
     this.sourceSync = sourceSync;
@@ -61,6 +64,7 @@ public class BookkeepingService {
     this.properties = properties;
     this.jobs = jobs;
     this.aiReview = aiReview;
+    this.invoiceAi = invoiceAi;
   }
 
   /** Publishes all rows of a statement before matching or checking their aggregate effects. */
@@ -703,6 +707,14 @@ public class BookkeepingService {
               return map("candidate", c, "movement", movement);
             })
         .toList();
+  }
+
+  /** Adds live AI work to the editable invoice detail. */
+  @Transactional(readOnly = true)
+  public Map<String, Object> invoiceDetail(Invoice invoice) {
+    var detail = invoiceView(invoice);
+    detail.put("automaticAiState", invoiceAi.forInvoice(invoice));
+    return detail;
   }
 
   /** Returns a safe invoice DTO, including individually editable articles and remaining amount. */

@@ -1,0 +1,27 @@
+name: contias-dev
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: contias
+      POSTGRES_USER: contias
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-contias-dev}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U contias -d contias"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  app:
+    build: .
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      DB_PASSWORD: ${DB_PASSWORD:-contias-dev}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8093:8080"
+volumes:
+  data: {}
