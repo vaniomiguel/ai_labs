@@ -52,12 +52,33 @@ test('manual entry permits an attachment without text', async ({ page }) => {
   await confirmDeletion(page, issuer);
 });
 
+test('upload can be cancelled before entering invoice details', async ({ page }) => {
+  await page.goto('/#/carregar');
+  const dialog = page.getByRole('dialog', { name: 'Ficheiro da fatura' });
+  await dialog.getByText('Cancelar').click();
+  await page.getByText('Carregar fatura').click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'Faturas', exact: true })).toBeVisible();
+});
+
 test('upload requires text and a file only at creation', async ({ page }) => {
   const issuer = 'Teste upload ' + Date.now();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await page.getByText('Carregar fatura').click();
+  const dialog = page.getByRole('dialog', { name: 'Ficheiro da fatura' });
+  await expect(dialog).toBeVisible();
+  await expect(page.getByLabel('Nome do emitente')).toHaveCount(0);
+  const chooser = page.waitForEvent('filechooser');
+  await dialog.getByText('Selecionar ficheiro').click();
+  await (await chooser).setFiles({ ...png, name: 'fatura.txt' });
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await page.locator('[type=file]').setInputFiles(png);
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(png.name)).toBeVisible();
   await fillInvoice(page, issuer);
+  await page.getByText('Remover ficheiro').click();
   await page.getByLabel('Texto extraído').fill('   ');
   await page.getByText('Guardar fatura').click();
   await expect(page.getByText('Introduza o texto disponível.')).toBeVisible();

@@ -1,6 +1,25 @@
 <a routerLink="/" class="back">← {{ t.back }}</a>
 <div class="top"><h1>{{ t[mode] }}</h1><small>{{ t.required }}</small></div>
-@if (ready()) {
+<input #picker hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.webp" (change)="choose(picker)">
+@if (selectingInvoice) {
+  <dialog #uploadDialog aria-labelledby="upload-title" (cancel)="cancelUpload()">
+    <h2 id="upload-title">{{ t.fields.file }}</h2>
+    @if (ready()) {
+      <p>{{ t.formats }} {{ limit / 1048576 }} MB. {{ t.one }}</p>
+    } @else if (error()) {
+      <p role="alert">{{ error() }}</p>
+    } @else {
+      <p role="status">{{ t.loading }}</p>
+    }
+    @if (fileError) { <p role="alert">{{ fileError }}</p> }
+    <div class="actions">
+      <button type="button" (click)="cancelUpload()">{{ t.cancel }}</button>
+      <button type="button" class="primary" autofocus [disabled]="!ready()" (click)="picker.click()">
+        {{ t.choose }}
+      </button>
+    </div>
+  </dialog>
+} @else if (ready()) {
   <form [formGroup]="form" (ngSubmit)="save()">
     <fieldset [disabled]="busy()">
       <section class="panel">
@@ -58,7 +77,6 @@
         <p>{{ t.formats }} {{ limit / 1048576 }} MB. {{ t.one }}</p>
         <strong>{{ t.fields.file }} {{ upload ? '*' : '' }}</strong>
         <div class="actions file">
-          <input #picker hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.webp" (change)="choose(picker)">
           <button type="button" [class.invalid-file]="fileError" (click)="picker.click()">{{ t.choose }}</button>
           <span>{{ file?.name || (!remove && original) || t.none }}</span>
           @if (file || original || fileError) {

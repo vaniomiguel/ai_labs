@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, signal, ViewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -21,6 +21,7 @@ export class Register {
   readonly t = copy;
   readonly mode: Mode = this.route.snapshot.data['mode'];
   readonly upload = this.mode === 'upload';
+  selectingInvoice = this.upload;
   readonly form = inject(NonNullableFormBuilder).group({
     issuer: ['', nonBlank],
     taxId: ['', Validators.pattern(/^[\p{L}\p{N}]*$/u)],
@@ -101,11 +102,21 @@ export class Register {
     control.markAsTouched();
   }
 
+  @ViewChild('uploadDialog')
+  set uploadDialog(dialog: ElementRef<HTMLDialogElement> | undefined) {
+    dialog?.nativeElement.showModal();
+  }
+
+  cancelUpload() {
+    void this.router.navigate(['/'], { replaceUrl: true });
+  }
+
   choose(input: HTMLInputElement) {
     const file = input.files?.item(0);
     if (!file) return;
     this.fileError = this.validateFile(file);
     this.file = this.fileError ? null : file;
+    if (this.file) this.selectingInvoice = false;
     input.value = '';
   }
 
