@@ -1,6 +1,8 @@
 package pt.contias;
 
+import java.text.Normalizer;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -33,8 +35,20 @@ class InvoiceService {
         return queries.list(page);
     }
 
-    List<Category> categories() {
-        return queries.categories();
+    List<Category> categories(String query) {
+        var catalog = queries.categories();
+        String term = searchText(query.strip());
+        if (term.isEmpty()) return catalog;
+        return catalog.stream()
+                .filter(category -> category.parent() != null)
+                .filter(category -> category.code().contains(term) || searchText(category.label()).contains(term))
+                .toList();
+    }
+
+    private static String searchText(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .toLowerCase(Locale.ROOT);
     }
 
     Details details(long id) {
@@ -70,7 +84,7 @@ class InvoiceService {
     }
 
     private void checkCategories(Set<String> selected) {
-        Map<String, Category> catalog = categories().stream()
+        Map<String, Category> catalog = queries.categories().stream()
                 .collect(Collectors.toMap(Category::code, Function.identity()));
         for (String code : selected) {
             var category = catalog.get(code);

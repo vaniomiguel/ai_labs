@@ -14,6 +14,8 @@ export const copy = {
   short: {issuer: 'Emitente', number: 'N.º da fatura', date: 'Emissão', total: 'Total', file: 'Ficheiro'},
   invoice: 'Dados da fatura', document: 'Documento', none: 'Sem ficheiro',
   categoryHint: 'Escolha uma ou mais categorias.', required: 'Os campos com * são obrigatórios.',
+  categorySearch: 'Pesquisar categorias por nome ou código',
+  noCategories: 'Não foram encontradas categorias.',
   textHint: 'Reveja ou introduza o texto da fatura.', formats: 'PDF, JPEG, PNG ou WebP · até',
   extract: 'Extrair texto', extracting: 'A extrair texto…',
   replaceText: 'Substituir o texto atual pelo texto extraído do ficheiro?',

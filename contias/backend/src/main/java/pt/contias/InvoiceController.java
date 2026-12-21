@@ -43,8 +43,8 @@ class InvoiceController {
     }
 
     @GetMapping("/categories")
-    Catalog categories() {
-        return new Catalog(service.categories(), maxFileSize.toBytes());
+    Catalog categories(@RequestParam(defaultValue = "") String q) {
+        return new Catalog(service.categories(q), maxFileSize.toBytes());
     }
 
     @GetMapping("/invoices")

@@ -57,20 +57,31 @@
           }
         </div>
         @if (fields.categories.touched && fields.categories.invalid) { <small role="alert">{{ t.errors.categories }}</small> }
-        <div class="tree">
-          @for (group of groups; track group.code) {
-            <details>
-              <summary>{{ group.code }} · {{ group.label }}</summary>
-              @for (item of children.get(group.code); track item.code) {
-                <label class="choice" [class.nested]="item.parent !== group.code">
-                  <input type="checkbox" [checked]="fields.categories.value.includes(item.code)"
-                    [disabled]="ancestor(item.code)" (change)="toggle(item.code)">
-                  {{ item.code }} · {{ item.label }}
-                </label>
-              }
-            </details>
-          }
-        </div>
+        <label>{{ t.categorySearch }}
+          <input type="search" [formControl]="categoryQuery" (keydown.enter)="$event.preventDefault()">
+        </label>
+        @if (categoryStatus() === 'loading') {
+          <p role="status">{{ t.loading }}</p>
+        } @else if (categoryStatus() === 'error') {
+          <p role="alert">{{ t.failed }}</p>
+        } @else if (!groups.length) {
+          <p role="status">{{ t.noCategories }}</p>
+        } @else {
+          <div class="tree">
+            @for (group of groups; track group.code) {
+              <details [open]="categoryStatus() === 'matches'">
+                <summary>{{ group.code }} · {{ group.label }}</summary>
+                @for (item of children.get(group.code); track item.code) {
+                  <label class="choice" [class.nested]="item.parent !== group.code">
+                    <input type="checkbox" [checked]="fields.categories.value.includes(item.code)"
+                      [disabled]="ancestor(item.code)" (change)="toggle(item.code)">
+                    {{ item.code }} · {{ item.label }}
+                  </label>
+                }
+              </details>
+            }
+          </div>
+        }
       </section>
       <section class="panel">
         <h2>{{ t.document }}</h2>

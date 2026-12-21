@@ -1,11 +1,12 @@
 import { Component, DestroyRef, ElementRef, inject, signal, ViewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormControl, NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { finalize, forkJoin, of, type Subscription, switchMap, tap } from 'rxjs';
+import { catchError, finalize, forkJoin, map, of, type Subscription, switchMap, tap, timer } from 'rxjs';
 import { Api, problem, type Category, type Catalog, type Details, type Mode } from './api';
 import { copy } from './pt-PT';
 
+const categoryDelayMs = 250;
 const nonBlank = [Validators.required, Validators.pattern(/\S/u)];
 const totalPattern = /^(?!0+(?:[.,]0+)?$)\d{1,17}(?:[.,]\d{1,2})?$/;
 
@@ -39,6 +40,9 @@ export class Register {
   readonly extractionWarning = signal(false);
   private extraction?: Subscription;
   readonly error = signal('');
+  readonly categoryQuery = new FormControl('', { nonNullable: true });
+  readonly categoryStatus = signal<'all' | 'loading' | 'matches' | 'error'>('all');
+  private catalog: Category[] = [];
   groups: Category[] = [];
   children = new Map<string, Category[]>();
   labels = new Map<string, string>();
@@ -50,6 +54,7 @@ export class Register {
   fileError = '';
 
   constructor() {
+    this.watchCategorySearch();
     this.route.paramMap.pipe(
       tap(params => {
         this.cancelExtraction();
@@ -67,20 +72,44 @@ export class Register {
     });
   }
 
-  private loadCategories(catalog: Catalog) {
-    this.limit = catalog.maxFileBytes;
-    this.groups = catalog.categories.filter(item => !item.parent);
+  private watchCategorySearch() {
+    this.categoryQuery.valueChanges.pipe(
+      map(value => value.trim()),
+      switchMap(query => {
+        if (!query) return of(this.catalog);
+        this.categoryStatus.set('loading');
+        return timer(categoryDelayMs).pipe(
+          switchMap(() => this.api.catalog(query)),
+          map(result => result.categories),
+          catchError(() => of(null))
+        );
+      }),
+      takeUntilDestroyed(this.destroy)
+    ).subscribe(items => {
+      if (!items) {
+        this.categoryStatus.set('error');
+        return;
+      }
+      this.showCategories(items);
+      this.categoryStatus.set(this.categoryQuery.value.trim() ? 'matches' : 'all');
+    });
+  }
+
+  private showCategories(items: Category[]) {
     this.children.clear();
-    for (const item of catalog.categories) {
-      this.labels.set(item.code, item.label);
+    for (const item of items) {
       if (!item.parent) continue;
       const group = item.code.slice(0, 2);
       this.children.set(group, [...(this.children.get(group) ?? []), item]);
     }
+    this.groups = this.catalog.filter(item => !item.parent && this.children.has(item.code));
   }
 
   private initialize(catalog: Catalog, invoice: Details | null) {
-    this.loadCategories(catalog);
+    this.limit = catalog.maxFileBytes;
+    this.catalog = catalog.categories;
+    this.labels = new Map(this.catalog.map(item => [item.code, item.label]));
+    this.categoryQuery.reset();
     this.file = null;
     this.remove = false;
     this.fileError = '';

@@ -21,11 +21,42 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
 class InvoiceIntegrationTest {
+    @Test
+    void searchesSelectableCategoriesInCodeOrder() throws Exception {
+        assertCategoryCodes(" AGUA ", "6243");
+        assertCategoryCodes("a\u0301gua", "6243");
+        assertCategoryCodes("243", "6243");
+        assertCategoryCodes("625", "625", "6251", "6252", "6253", "6258");
+        assertCategoryCodes("rrenos", "421", "431");
+        assertCategoryCodes("Compras");
+        assertCategoryCodes("%");
+        assertCategoryCodes("_");
+    }
+
+    private void assertCategoryCodes(String query, String... codes) throws Exception {
+        mvc.perform(get("/api/categories").param("q", query))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.categories[*].code").value(org.hamcrest.Matchers.equalTo(java.util.List.of(codes))))
+                .andExpect(jsonPath("$.maxFileBytes").isNumber());
+    }
+
+    @Test
+    void blankSearchPreservesTheFullCatalog() throws Exception {
+        var catalog = mvc.perform(get("/api/categories")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.categories[0].code").value("31"))
+                .andReturn().getResponse().getContentAsString();
+        var blank = mvc.perform(get("/api/categories").param("q", "  ")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertEquals(catalog, blank);
+    }
+
     @Test
     void previewNewAndStoredPdfWithoutMutatingInvoice() throws Exception {
         var bytes = InvoiceExtractionTest.pdf(false);

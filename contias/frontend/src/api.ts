@@ -54,7 +54,9 @@ export function problem(error: unknown) {
 export class Api {
   private readonly http = inject(HttpClient);
 
-  catalog() { return this.http.get<Catalog>('/api/categories'); }
+  catalog(q = '') {
+    return this.http.get<Catalog>('/api/categories', { params: q ? { q } : {} });
+  }
   list(page: number) { return this.http.get<Page>(endpoint, { params: { page } }); }
   load(id: number) { return this.http.get<Details>(endpoint + '/' + id); }
   delete(id: number) { return this.http.delete<void>(endpoint + '/' + id); }
