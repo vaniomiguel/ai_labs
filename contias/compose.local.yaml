@@ -1,5 +1,11 @@
 name: contias-local
 services:
+  tesseract:
+    build:
+      context: .
+      target: ocr
+    command: ["sleep", "infinity"]
+    network_mode: none
   db:
     image: postgres:17
     environment:

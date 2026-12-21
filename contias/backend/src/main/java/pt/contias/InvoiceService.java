@@ -49,9 +49,6 @@ class InvoiceService {
     long create(InvoiceInput input, Document file, boolean upload) {
         if (input.fileAction() != null) throw new InvalidInvoice("fileAction");
         if (upload && file == null) throw new InvalidInvoice("file");
-        if (upload && (input.extractText() == null || input.extractText().isBlank())) {
-            throw new InvalidInvoice("extractText");
-        }
         checkCategories(input.categories());
         var invoice = new Invoice();
         invoice.update(input);

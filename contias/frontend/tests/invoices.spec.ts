@@ -62,7 +62,7 @@ test('upload can be cancelled before entering invoice details', async ({ page })
   await expect(page.getByRole('heading', { name: 'Faturas', exact: true })).toBeVisible();
 });
 
-test('upload requires text and a file only at creation', async ({ page }) => {
+test('upload requires a file but allows missing text after OCR fails', async ({ page }) => {
   const issuer = 'Teste upload ' + Date.now();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
@@ -81,16 +81,98 @@ test('upload requires text and a file only at creation', async ({ page }) => {
   await page.getByText('Remover ficheiro').click();
   await page.getByLabel('Texto extraído').fill('   ');
   await page.getByText('Guardar fatura').click();
-  await expect(page.getByText('Introduza o texto disponível.')).toBeVisible();
   await expect(page.getByText('Escolha um ficheiro.')).toBeVisible();
   await page.locator('[type=file]').setInputFiles(png);
-  await page.getByLabel('Texto extraído').fill('Parcial');
+  await expect(page.getByText(/Não foi possível extrair/)).toBeVisible();
   await save(page, issuer);
   await page.getByText('Editar fatura').click();
+  await page.route('**/api/invoices/*/extract', route => route.fulfill({ json: { text: 'Recuperado' } }));
+  await page.getByRole('button', { name: 'Extrair texto' }).click();
+  await expect(page.getByLabel('Texto extraído')).toHaveValue('Recuperado');
   await page.getByText('Remover ficheiro').click();
   await page.getByLabel('Texto extraído').clear();
   await save(page, issuer);
   await expect(page.getByText('Sem ficheiro')).toBeVisible();
-  await expect(page.getByText('Parcial')).toHaveCount(0);
   await confirmDeletion(page, issuer);
+});
+
+async function invoiceScan(page: Page, format: string) {
+  const mimeType = 'image/' + format;
+  const bytes = await page.evaluate(type => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 900;
+    canvas.height = 300;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = 'white';
+    context.fillRect(0, 0, 900, 300);
+    context.fillStyle = 'black';
+    context.font = '58px Arial';
+    context.fillText('Fatura 12345', 40, 100);
+    context.fillText('Invoice 67890', 40, 200);
+    return canvas.toDataURL(type).split(',')[1]!;
+  }, mimeType);
+  return { name: 'scan.' + format, mimeType, buffer: Buffer.from(bytes, 'base64') };
+}
+
+test('upload reads JPEG and PNG without changing the other fields', async ({ page }) => {
+  await page.goto('/#/carregar');
+  await expect(page.getByText('Selecionar ficheiro')).toBeEnabled();
+  const text = page.getByLabel('Texto extraído');
+  for (const format of ['jpeg', 'png']) {
+    await page.locator('[type=file]').setInputFiles(await invoiceScan(page, format));
+    await expect(text).toHaveValue(/12345[\s\S]*67890/);
+    await expect(page.getByLabel('Nome do emitente')).toHaveValue('');
+    await text.clear();
+  }
+});
+
+test('recognizes images and retries the saved attachment without overwriting corrections', async ({ page }) => {
+  const issuer = 'Teste OCR ' + Date.now();
+  await page.goto('/#/registar');
+  const retry = page.getByRole('button', { name: 'Extrair texto' });
+  const text = page.getByLabel('Texto extraído');
+  await fillInvoice(page, issuer);
+  await expect(retry).toHaveCount(0);
+  await page.locator('[type=file]').setInputFiles(await invoiceScan(page, 'webp'));
+  await expect(text).toHaveValue(/12345[\s\S]*67890/);
+  await text.fill('Corrigido');
+  page.once('dialog', dialog => dialog.dismiss());
+  await retry.click();
+  await expect(retry).toBeEnabled();
+  await expect(text).toHaveValue('Corrigido');
+  await save(page, issuer);
+  await page.getByText('Editar fatura').click();
+  page.once('dialog', dialog => dialog.accept());
+  await retry.click();
+  await expect(text).toHaveValue(/12345[\s\S]*67890/);
+  await save(page, issuer);
+  await confirmDeletion(page, issuer);
+});
+
+test('blocks submission while extracting and ignores superseded requests', async ({ page }) => {
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  let count = 0;
+  await page.route('**/api/invoices/extract', async route => {
+    const stale = ++count === 1;
+    await (stale ? first : second).promise;
+    await route.fulfill({ json: { text: stale ? 'Anterior' : 'Atual' } });
+  });
+  await page.goto('/#/registar');
+  await fillInvoice(page, 'Teste de troca');
+  const picker = page.locator('[type=file]');
+  const submit = page.getByRole('button', { name: 'Guardar fatura' });
+  await picker.setInputFiles(png);
+  await expect(page.getByRole('status')).toContainText('A extrair');
+  await expect(submit).toBeDisabled();
+  await page.getByLabel('Descrição').press('Enter');
+  await picker.setInputFiles({ ...png, name: 'outra.png' });
+  await expect.poll(() => count).toBe(2);
+  first.resolve();
+  await expect(submit).toBeDisabled();
+  second.resolve();
+  await expect(page.getByLabel('Texto extraído')).toHaveValue('Atual');
+  await expect(submit).toBeEnabled();
+  await page.getByText('Remover ficheiro').click();
+  await expect(page.getByRole('button', { name: 'Extrair texto' })).toHaveCount(0);
 });

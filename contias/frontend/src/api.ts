@@ -59,6 +59,13 @@ export class Api {
   load(id: number) { return this.http.get<Details>(endpoint + '/' + id); }
   delete(id: number) { return this.http.delete<void>(endpoint + '/' + id); }
 
+  extract(file: File | null, id: number) {
+    const body = new FormData();
+    if (file) body.append('file', file);
+    const url = file ? endpoint + '/extract' : endpoint + '/' + id + '/extract';
+    return this.http.post<{ text: string }>(url, file ? body : null, { timeout: 100_000 });
+  }
+
   save(entry: Entry, file: File | null, mode: Mode, id: number, remove: boolean) {
     const fileAction = file ? 'REPLACE' : remove ? 'REMOVE' : 'KEEP';
     const payload = mode === 'edit' ? { ...entry, fileAction } : entry;

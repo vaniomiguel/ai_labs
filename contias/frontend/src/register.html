@@ -84,16 +84,22 @@
           }
         </div>
         @if (fileError) { <small role="alert">{{ fileError }}</small> }
-        <label>{{ t.fields.extractText }} {{ upload ? '*' : '' }}
-          <textarea formControlName="extractText" rows="5" [placeholder]="t.textHint" [required]="upload"></textarea>
-          @if (fields.extractText.touched && fields.extractText.invalid) { <small>{{ t.errors.extractText }}</small> }
+        @if (canExtract) {
+          <div class="actions">
+            <button type="button" [disabled]="extracting()" (click)="extract()">{{ t.extract }}</button>
+            @if (extracting()) { <span role="status">{{ t.extracting }}</span> }
+          </div>
+        }
+        @if (extractionWarning()) { <p role="alert">{{ t.extractionWarning }}</p> }
+        <label>{{ t.fields.extractText }}
+          <textarea formControlName="extractText" rows="5" [placeholder]="t.textHint"></textarea>
         </label>
       </section>
     </fieldset>
     @if (error()) { <p role="alert">{{ error() }}</p> }
     <div class="actions footer">
       <a class="button" [routerLink]="id ? ['/faturas', id] : ['/']">{{ t.cancel }}</a>
-      <button class="primary" [disabled]="busy()">{{ busy() ? t.saving : t.save }}</button>
+      <button class="primary" [disabled]="busy() || extracting()">{{ busy() ? t.saving : t.save }}</button>
     </div>
   </form>
 } @else if (error()) { <p role="alert">{{ error() }}</p> }

@@ -12,7 +12,13 @@ COPY backend/src/main src/main
 COPY --from=ui /ui/dist/contias/browser/ src/main/resources/static/
 RUN mvn -B -Dmaven.test.skip=true package
 
-FROM eclipse-temurin:25-jre
-COPY --from=backend /backend/target/contias-*.jar /app.jar
+FROM eclipse-temurin:25-jre AS ocr
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    tesseract-ocr tesseract-ocr-por tesseract-ocr-eng fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+ENV OMP_THREAD_LIMIT=1
 USER 10001
+
+FROM ocr
+COPY --from=backend /backend/target/contias-*.jar /app.jar
 ENTRYPOINT ["java", "-jar", "/app.jar"]

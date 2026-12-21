@@ -26,6 +26,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 class InvoiceIntegrationTest {
+    @Test
+    void previewNewAndStoredPdfWithoutMutatingInvoice() throws Exception {
+        var bytes = InvoiceExtractionTest.pdf(false);
+        var file = new MockMultipartFile("file", "fatura.pdf", "application/pdf", bytes);
+        var expected = org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                .jsonPath("$.text").value("Primeira\n\nUltima");
+        mvc.perform(multipart("/api/invoices/extract").file(file)).andExpect(expected);
+        assertTrue(service.list(0).items().isEmpty());
+        mvc.perform(multipart("/api/invoices/upload").file(fields(VALID)).file(file))
+                .andExpect(status().isCreated());
+        long id = service.list(0).items().getFirst().id();
+        mvc.perform(multipart("/api/invoices/" + id + "/extract")).andExpect(expected);
+        assertNull(service.details(id).extractText());
+        mvc.perform(multipart("/api/invoices/extract")).andExpect(status().isBadRequest());
+        mvc.perform(multipart("/api/invoices/-1/extract")).andExpect(status().isNotFound());
+    }
+
     private static final PostgreSQLContainer DATABASE = new PostgreSQLContainer("postgres:17");
     private static final String VALID = """
             {"issueDate":"2040-01-19","total":"0.01","issuer":"Loja","description":"Luz",
@@ -126,10 +143,9 @@ class InvoiceIntegrationTest {
     }
 
     @Test
-    void uploadRequiresTextAndAtomicReplacement() throws Exception {
+    void uploadAllowsMissingTextAndReplacesAtomically() throws Exception {
         var file = new Document("original.pdf", "application/pdf", new byte[]{1, 2});
-        assertThrows(InvalidInvoice.class, () -> service.create(entry("Loja", null, "  "), file, true));
-        long id = service.create(entry("Loja", null, "Text"), file, true);
+        long id = service.create(entry("Loja", null, null), file, true);
         var replacement = entry("Changed", InvoiceInput.FileAction.REPLACE, null);
         var bad = new Document(null, "application/pdf", new byte[]{3});
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,

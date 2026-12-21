@@ -16,15 +16,31 @@ import static pt.contias.InvoiceQueries.*;
 @RequestMapping("/api")
 class InvoiceController {
     private final InvoiceService service;
+    private final InvoiceExtraction extraction;
     private final DataSize maxFileSize;
 
-    InvoiceController(InvoiceService service, @Value("${spring.servlet.multipart.max-file-size}") DataSize maxFileSize) {
+    InvoiceController(InvoiceService service, InvoiceExtraction extraction,
+                      @Value("${spring.servlet.multipart.max-file-size}") DataSize maxFileSize) {
         this.service = service;
+        this.extraction = extraction;
         this.maxFileSize = maxFileSize;
     }
 
     record Created(long id) {}
     record Catalog(List<Category> categories, long maxFileBytes) {}
+    record Extracted(String text) {}
+
+    @PostMapping("/invoices/extract")
+    Extracted extract(MultipartHttpServletRequest request) throws IOException {
+        var file = document(request);
+        if (file == null) throw new InvalidInvoice("file");
+        return new Extracted(extraction.extract(file));
+    }
+
+    @PostMapping("/invoices/{id}/extract")
+    Extracted extractSaved(@PathVariable long id) {
+        return new Extracted(extraction.extract(service.file(id)));
+    }
 
     @GetMapping("/categories")
     Catalog categories() {

@@ -2,7 +2,7 @@ import { Component, DestroyRef, ElementRef, inject, signal, ViewChild } from '@a
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { forkJoin, of, switchMap, tap } from 'rxjs';
+import { finalize, forkJoin, of, type Subscription, switchMap, tap } from 'rxjs';
 import { Api, problem, type Category, type Catalog, type Details, type Mode } from './api';
 import { copy } from './pt-PT';
 
@@ -30,11 +30,14 @@ export class Register {
     total: ['', [Validators.required, Validators.pattern(totalPattern)]],
     description: ['', nonBlank],
     categories: [[] as string[], Validators.required],
-    extractText: ['', this.upload ? nonBlank : []]
+    extractText: ''
   });
   readonly fields = this.form.controls;
   readonly ready = signal(false);
   readonly busy = signal(false);
+  readonly extracting = signal(false);
+  readonly extractionWarning = signal(false);
+  private extraction?: Subscription;
   readonly error = signal('');
   groups: Category[] = [];
   children = new Map<string, Category[]>();
@@ -49,6 +52,7 @@ export class Register {
   constructor() {
     this.route.paramMap.pipe(
       tap(params => {
+        this.cancelExtraction();
         this.id = Number(params.get('id'));
         this.ready.set(false);
       }),
@@ -114,9 +118,13 @@ export class Register {
   choose(input: HTMLInputElement) {
     const file = input.files?.item(0);
     if (!file) return;
+    this.cancelExtraction();
     this.fileError = this.validateFile(file);
     this.file = this.fileError ? null : file;
-    if (this.file) this.selectingInvoice = false;
+    if (this.file) {
+      this.selectingInvoice = false;
+      this.extract();
+    }
     input.value = '';
   }
 
@@ -127,6 +135,7 @@ export class Register {
   }
 
   clearFile() {
+    this.cancelExtraction();
     if (this.fileError) {
       this.fileError = '';
       return;
@@ -136,6 +145,7 @@ export class Register {
   }
 
   save() {
+    if (this.extracting() || this.busy()) return;
     this.form.markAllAsTouched();
     if (this.upload && !this.file) this.fileError ||= this.t.errors.file;
     if (this.form.invalid || this.fileError) {
@@ -143,7 +153,6 @@ export class Register {
       document.querySelector<HTMLElement>('.ng-invalid:not(form), .invalid-file')?.focus();
       return;
     }
-    if (this.busy()) return;
     this.busy.set(true);
     this.error.set('');
     const values = this.form.getRawValue();
@@ -156,5 +165,38 @@ export class Register {
           this.busy.set(false);
         }
       });
+  }
+
+  get canExtract() {
+    return !!this.file || (!!this.original && !this.remove);
+  }
+
+  extract() {
+    if (!this.canExtract || this.extracting() || this.busy()) return;
+    this.extractionWarning.set(false);
+    this.extracting.set(true);
+    this.extraction = this.api.extract(this.file, this.id).pipe(
+      takeUntilDestroyed(this.destroy),
+      finalize(() => this.extracting.set(false))
+    ).subscribe({
+      next: result => this.applyText(result.text),
+      error: () => this.extractionWarning.set(true)
+    });
+  }
+
+  private applyText(text: string) {
+    if (!text?.trim()) {
+      this.extractionWarning.set(true);
+      return;
+    }
+    const control = this.fields.extractText;
+    if (control.value.trim() && !window.confirm(this.t.replaceText)) return;
+    control.setValue(text);
+    control.markAsDirty();
+  }
+
+  private cancelExtraction() {
+    this.extraction?.unsubscribe();
+    this.extractionWarning.set(false);
   }
 }

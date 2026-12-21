@@ -14,7 +14,10 @@ export const copy = {
   short: {issuer: 'Emitente', number: 'N.º da fatura', date: 'Emissão', total: 'Total', file: 'Ficheiro'},
   invoice: 'Dados da fatura', document: 'Documento', none: 'Sem ficheiro',
   categoryHint: 'Escolha uma ou mais categorias.', required: 'Os campos com * são obrigatórios.',
-  textHint: 'Cole aqui o texto da fatura.', formats: 'PDF, JPEG, PNG ou WebP · até',
+  textHint: 'Reveja ou introduza o texto da fatura.', formats: 'PDF, JPEG, PNG ou WebP · até',
+  extract: 'Extrair texto', extracting: 'A extrair texto…',
+  replaceText: 'Substituir o texto atual pelo texto extraído do ficheiro?',
+  extractionWarning: 'Não foi possível extrair o texto. Pode guardar a fatura e tentar novamente mais tarde.',
   one: 'Um documento por fatura.',
   badFile: 'Escolha um PDF, JPEG, PNG ou WebP válido.', size: 'O ficheiro excede o limite permitido.',
   invalid: 'Verifique os campos assinalados.', missing: 'Não foi possível encontrar a fatura.',
@@ -23,6 +26,6 @@ export const copy = {
     issueDate: 'Indique uma data válida.', total: 'Use um valor positivo com até duas casas decimais.',
     issuer: 'Indique o nome do emitente.', description: 'Preencha a descrição.',
     categories: 'Selecione pelo menos uma categoria válida.', taxId: 'Use apenas letras e algarismos.',
-    extractText: 'Introduza o texto disponível.', file: 'Escolha um ficheiro.'
+    file: 'Escolha um ficheiro.'
   }
 };
