@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.util.unit.DataSize;
@@ -17,18 +18,25 @@ import static pt.contias.InvoiceQueries.*;
 class InvoiceController {
     private final InvoiceService service;
     private final InvoiceExtraction extraction;
+    private final InvoiceAutofill autofill;
     private final DataSize maxFileSize;
 
-    InvoiceController(InvoiceService service, InvoiceExtraction extraction,
+    InvoiceController(InvoiceService service, InvoiceExtraction extraction, InvoiceAutofill autofill,
                       @Value("${spring.servlet.multipart.max-file-size}") DataSize maxFileSize) {
         this.service = service;
         this.extraction = extraction;
+        this.autofill = autofill;
         this.maxFileSize = maxFileSize;
     }
 
     record Created(long id) {}
     record Catalog(List<Category> categories, long maxFileBytes) {}
     record Extracted(String text) {}
+
+    @PostMapping("/invoices/autofill")
+    Map<String, String> autofill(@RequestBody Extracted extracted) {
+        return autofill.suggest(extracted.text());
+    }
 
     @PostMapping("/invoices/extract")
     Extracted extract(MultipartHttpServletRequest request) throws IOException {

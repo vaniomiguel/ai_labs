@@ -1,0 +1,1 @@
+Below is the text extract of an invoice. You must identify what are the values in that text extract for the following fields {list of fields separated by comma}. The following text was extracted from the invoice: {text extract}

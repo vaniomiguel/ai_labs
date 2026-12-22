@@ -21,7 +21,9 @@
   </dialog>
 } @else if (ready()) {
   <form [formGroup]="form" (ngSubmit)="save()">
-    <fieldset [disabled]="busy()">
+    @if (autofilling()) { <p role="status">{{ t.autofilling }}</p> }
+    @if (autofillWarning()) { <p role="alert">{{ t.autofillWarning }}</p> }
+    <fieldset [disabled]="busy() || autofilling()">
       <section class="panel">
         <h2>{{ t.invoice }}</h2>
         <div class="grid">
@@ -98,7 +100,7 @@
         @if (canExtract) {
           <div class="actions">
             <button type="button" [disabled]="extracting()" (click)="extract()">{{ t.extract }}</button>
-            @if (extracting()) { <span role="status">{{ t.extracting }}</span> }
+            @if (extracting() && !autofilling()) { <span role="status">{{ t.extracting }}</span> }
           </div>
         }
         @if (extractionWarning()) { <p role="alert">{{ t.extractionWarning }}</p> }

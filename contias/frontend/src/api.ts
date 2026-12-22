@@ -20,6 +20,7 @@ export interface Details extends Summary {
   file: { filename: string; mediaType: string; sizeBytes: number } | null;
 }
 export type Entry = Omit<Details, 'id' | 'file'>;
+export type Suggestions = Partial<Record<'issuer' | 'taxId' | 'number' | 'issueDate' | 'total' | 'description', string>>;
 export type Mode = 'manual' | 'upload' | 'edit';
 
 const endpoint = '/api/invoices';
@@ -66,6 +67,10 @@ export class Api {
     if (file) body.append('file', file);
     const url = file ? endpoint + '/extract' : endpoint + '/' + id + '/extract';
     return this.http.post<{ text: string }>(url, file ? body : null, { timeout: 100_000 });
+  }
+
+  autofill(text: string) {
+    return this.http.post<Suggestions>(endpoint + '/autofill', { text });
   }
 
   save(entry: Entry, file: File | null, mode: Mode, id: number, remove: boolean) {

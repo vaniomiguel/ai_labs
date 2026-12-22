@@ -18,6 +18,8 @@ export const copy = {
   noCategories: 'Não foram encontradas categorias.',
   textHint: 'Reveja ou introduza o texto da fatura.', formats: 'PDF, JPEG, PNG ou WebP · até',
   extract: 'Extrair texto', extracting: 'A extrair texto…',
+  autofilling: 'A extrair texto e a preencher os dados da fatura…',
+  autofillWarning: 'Não foi possível preencher os dados automaticamente. O texto foi extraído. Preencha os campos manualmente.',
   replaceText: 'Substituir o texto atual pelo texto extraído do ficheiro?',
   extractionWarning: 'Não foi possível extrair o texto. Pode guardar a fatura e tentar novamente mais tarde.',
   one: 'Um documento por fatura.',

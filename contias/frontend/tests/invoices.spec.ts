@@ -114,7 +114,12 @@ async function invoiceScan(page: Page, format: string) {
   return { name: 'scan.' + format, mimeType, buffer: Buffer.from(bytes, 'base64') };
 }
 
-test('upload reads JPEG and PNG without changing the other fields', async ({ page }) => {
+test('upload reads JPEG and PNG and only requests suggestions on the first upload', async ({ page }) => {
+  let requests = 0;
+  await page.route('**/api/invoices/autofill', route => {
+    requests++;
+    return route.fulfill({ json: {} });
+  });
   await page.goto('/#/carregar');
   await expect(page.getByText('Selecionar ficheiro')).toBeEnabled();
   const text = page.getByLabel('Texto extraído');
@@ -124,6 +129,63 @@ test('upload reads JPEG and PNG without changing the other fields', async ({ pag
     await expect(page.getByLabel('Nome do emitente')).toHaveValue('');
     await text.clear();
   }
+  expect(requests).toBe(1);
+});
+
+async function uploadWithText(page: Page, text: string) {
+  await page.route('**/api/invoices/extract', route => route.fulfill({ json: { text } }));
+  await page.goto('/#/carregar');
+  await expect(page.getByText('Selecionar ficheiro')).toBeEnabled();
+  await page.locator('[type=file]').setInputFiles(png);
+}
+
+test('blocks the form until suggestions arrive and allows corrections', async ({ page }) => {
+  const pending = Promise.withResolvers<void>();
+  const text = 'Loja 501234567 FT 123\nLuz 12,30 19/02/2026';
+  await page.route('**/api/invoices/autofill', async route => {
+    expect(route.request().postDataJSON()).toEqual({ text });
+    await pending.promise;
+    await route.fulfill({ json: {
+      issuer: 'Loja', taxId: '501234567', number: 'FT 123',
+      issueDate: '2026-02-19', total: '12.30', description: 'Luz'
+    } });
+  });
+  await uploadWithText(page, text);
+  const issuer = page.getByLabel('Nome do emitente');
+  await expect(page.getByLabel('Texto extraído')).toHaveValue(text);
+  await expect(issuer).toBeDisabled();
+  await expect(page.getByText('Guardar fatura')).toBeDisabled();
+  pending.resolve();
+  await expect(issuer).toHaveValue('Loja');
+  await expect(page.getByLabel('Identificação fiscal')).toHaveValue('501234567');
+  await expect(page.getByLabel('Número da fatura')).toHaveValue('FT 123');
+  await expect(page.getByLabel('Data de emissão')).toHaveValue('2026-02-19');
+  await expect(page.getByLabel('Valor total')).toHaveValue('12,30');
+  await expect(page.getByLabel('Descrição')).toHaveValue('Luz');
+  await expect(page.locator('input:checked')).toHaveCount(0);
+  await issuer.fill('Loja Lda');
+});
+
+test('keeps OCR and the file available for manual entry on AI failure', async ({ page }) => {
+  await page.route('**/api/invoices/autofill', route => route.fulfill({ status: 503 }));
+  await uploadWithText(page, 'Invoice 123');
+  await expect(page.getByRole('alert')).toContainText('Preencha os campos manualmente');
+  await expect(page.getByLabel('Texto extraído')).toHaveValue('Invoice 123');
+  await expect(page.getByText(png.name)).toBeVisible();
+  await page.getByLabel('Nome do emitente').fill('Loja');
+  await expect(page.getByText('Guardar fatura')).toBeEnabled();
+});
+
+test('skips autofill on blank OCR', async ({ page }) => {
+  let called = false;
+  await page.route('**/api/invoices/autofill', route => {
+    called = true;
+    return route.abort();
+  });
+  await uploadWithText(page, '   ');
+  await expect(page.getByRole('alert')).toContainText('Não foi possível extrair');
+  await expect(page.getByLabel('Nome do emitente')).toBeEnabled();
+  expect(called).toBe(false);
 });
 
 test('recognizes images and retries the saved attachment without overwriting corrections', async ({ page }) => {

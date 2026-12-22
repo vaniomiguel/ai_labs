@@ -2,7 +2,7 @@ import { Component, DestroyRef, ElementRef, inject, signal, ViewChild } from '@a
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { catchError, finalize, forkJoin, map, of, type Subscription, switchMap, tap, timer } from 'rxjs';
+import { catchError, EMPTY, finalize, forkJoin, map, of, type Subscription, switchMap, tap, timer } from 'rxjs';
 import { Api, problem, type Category, type Catalog, type Details, type Mode } from './api';
 import { copy } from './pt-PT';
 
@@ -38,6 +38,8 @@ export class Register {
   readonly busy = signal(false);
   readonly extracting = signal(false);
   readonly extractionWarning = signal(false);
+  readonly autofilling = signal(false);
+  readonly autofillWarning = signal(false);
   private extraction?: Subscription;
   readonly error = signal('');
   readonly categoryQuery = new FormControl('', { nonNullable: true });
@@ -151,8 +153,9 @@ export class Register {
     this.fileError = this.validateFile(file);
     this.file = this.fileError ? null : file;
     if (this.file) {
+      const initialUpload = this.selectingInvoice;
       this.selectingInvoice = false;
-      this.extract();
+      this.extract(initialUpload);
     }
     input.value = '';
   }
@@ -200,15 +203,30 @@ export class Register {
     return !!this.file || (!!this.original && !this.remove);
   }
 
-  extract() {
+  extract(initialUpload = false) {
     if (!this.canExtract || this.extracting() || this.busy()) return;
     this.extractionWarning.set(false);
+    this.autofillWarning.set(false);
+    this.autofilling.set(initialUpload);
     this.extracting.set(true);
     this.extraction = this.api.extract(this.file, this.id).pipe(
+      switchMap(({ text }) => {
+        if (!this.applyText(text) || !initialUpload) return EMPTY;
+        return this.api.autofill(text).pipe(catchError(() => {
+          this.autofillWarning.set(true);
+          return EMPTY;
+        }));
+      }),
       takeUntilDestroyed(this.destroy),
-      finalize(() => this.extracting.set(false))
+      finalize(() => {
+        this.autofilling.set(false);
+        this.extracting.set(false);
+      })
     ).subscribe({
-      next: result => this.applyText(result.text),
+      next: fields => {
+        if (fields.total) fields.total = fields.total.replace('.', ',');
+        this.form.patchValue(fields);
+      },
       error: () => this.extractionWarning.set(true)
     });
   }
@@ -216,16 +234,18 @@ export class Register {
   private applyText(text: string) {
     if (!text?.trim()) {
       this.extractionWarning.set(true);
-      return;
+      return false;
     }
     const control = this.fields.extractText;
-    if (control.value.trim() && !window.confirm(this.t.replaceText)) return;
+    if (control.value.trim() && !window.confirm(this.t.replaceText)) return false;
     control.setValue(text);
     control.markAsDirty();
+    return true;
   }
 
   private cancelExtraction() {
     this.extraction?.unsubscribe();
     this.extractionWarning.set(false);
+    this.autofillWarning.set(false);
   }
 }

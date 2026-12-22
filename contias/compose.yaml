@@ -17,6 +17,7 @@ services:
     build: .
     environment:
       SPRING_PROFILES_ACTIVE: dev
+      SPRING_AI_OLLAMA_BASE_URL: ${SPRING_AI_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       DB_PASSWORD: ${DB_PASSWORD:-contias-dev}
     depends_on:
       db:
