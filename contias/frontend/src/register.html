@@ -50,15 +50,21 @@
           </label>
         </div>
       </section>
-      <section class="panel">
-        <h2>{{ t.fields.categories }} *</h2>
-        <p>{{ t.categoryHint }}</p>
+      @let categoryError = fields.categories.touched && fields.categories.invalid;
+      <section class="panel" role="group" aria-labelledby="categories-title"
+        [attr.aria-invalid]="categoryError" [attr.aria-describedby]="categoryError ? 'categories-error' : null"
+        (focusout)="leaveCategories($event)">
+        <h2 id="categories-title">{{ t.fields.categories }} *</h2>
+        @if (categoryError) {
+          <p id="categories-error" role="alert">{{ t.errors.categories }}</p>
+        } @else {
+          <p>{{ t.categoryHint }}</p>
+        }
         <div class="chips">
           @for (code of fields.categories.value; track code) {
             <button type="button" (click)="toggle(code)">{{ code }} · {{ labels.get(code) }} ×</button>
           }
         </div>
-        @if (fields.categories.touched && fields.categories.invalid) { <small role="alert">{{ t.errors.categories }}</small> }
         <label>{{ t.categorySearch }}
           <input type="search" [formControl]="categoryQuery" (keydown.enter)="$event.preventDefault()">
         </label>
@@ -90,13 +96,13 @@
         <p>{{ t.formats }} {{ limit / 1048576 }} MB. {{ t.one }}</p>
         <strong>{{ t.fields.file }} {{ upload ? '*' : '' }}</strong>
         <div class="actions file">
-          <button type="button" [class.invalid-file]="fileError" (click)="picker.click()">{{ t.choose }}</button>
+          <button type="button" [attr.aria-invalid]="!!attachmentError" (click)="picker.click()">{{ t.choose }}</button>
           <span>{{ file?.name || (!remove && original) || t.none }}</span>
           @if (file || original || fileError) {
             <button type="button" (click)="clearFile()">{{ fileError ? t.cancel : remove ? t.undo : t.remove }}</button>
           }
         </div>
-        @if (fileError) { <small role="alert">{{ fileError }}</small> }
+        @if (attachmentError) { <small role="alert">{{ attachmentError }}</small> }
         @if (canExtract) {
           <div class="actions">
             <button type="button" [disabled]="extracting()" (click)="extract()">{{ t.extract }}</button>
@@ -112,7 +118,7 @@
     @if (error()) { <p role="alert">{{ error() }}</p> }
     <div class="actions footer">
       <a class="button" [routerLink]="id ? ['/faturas', id] : ['/']">{{ t.cancel }}</a>
-      <button class="primary" [disabled]="busy() || extracting()">{{ busy() ? t.saving : t.save }}</button>
+      <button class="primary" [disabled]="!canSave">{{ busy() ? t.saving : t.save }}</button>
     </div>
   </form>
 } @else if (error()) { <p role="alert">{{ error() }}</p> }

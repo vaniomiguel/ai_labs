@@ -37,6 +37,38 @@ async function confirmDeletion(page: Page, issuer: string) {
   await expect(page.getByText(issuer)).toHaveCount(0);
 }
 
+test('only highlights fields after leaving them and requires a category to save', async ({ page }) => {
+  await page.goto('/#/registar');
+  const submit = page.getByRole('button', { name: 'Guardar fatura' });
+  const issuer = page.getByLabel('Nome do emitente');
+  const issuerError = page.getByText('Indique o nome do emitente.');
+  await expect(submit).toBeDisabled();
+  await issuer.focus();
+  await expect(issuerError).toBeHidden();
+  await issuer.press('Tab');
+  await expect(issuerError).toBeVisible();
+  await issuer.fill('Loja');
+  await expect(issuerError).toBeHidden();
+  await page.getByLabel('Data de emissão').fill('2040-01-19');
+  await page.getByLabel('Valor total').fill('123,45');
+  await page.getByLabel('Descrição').fill('Consumo mensal');
+
+  const search = page.getByRole('searchbox');
+  const water = page.getByLabel('6243 · Água');
+  const categoryError = page.getByText('Selecione pelo menos uma categoria válida.');
+  await search.fill('agua');
+  await water.focus();
+  await expect(categoryError).toBeHidden();
+  await expect(submit).toBeDisabled();
+  await issuer.focus();
+  await expect(categoryError).toBeVisible();
+  await water.check();
+  await expect(categoryError).toBeHidden();
+  await expect(submit).toBeEnabled();
+  await water.uncheck();
+  await expect(submit).toBeDisabled();
+});
+
 test('manual entry permits an attachment without text', async ({ page }) => {
   const issuer = 'Teste manual ' + Date.now();
   await page.goto('/');
@@ -80,7 +112,7 @@ test('upload requires a file but allows missing text after OCR fails', async ({ 
   await fillInvoice(page, issuer);
   await page.getByText('Remover ficheiro').click();
   await page.getByLabel('Texto extraído').fill('   ');
-  await page.getByText('Guardar fatura').click();
+  await expect(page.getByText('Guardar fatura')).toBeDisabled();
   await expect(page.getByText('Escolha um ficheiro.')).toBeVisible();
   await page.locator('[type=file]').setInputFiles(png);
   await expect(page.getByText(/Não foi possível extrair/)).toBeVisible();
@@ -163,6 +195,8 @@ test('blocks the form until suggestions arrive and allows corrections', async ({
   await expect(page.getByLabel('Valor total')).toHaveValue('12,30');
   await expect(page.getByLabel('Descrição')).toHaveValue('Luz');
   await expect(page.locator('input:checked')).toHaveCount(0);
+  await expect(page.getByText('Guardar fatura')).toBeDisabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await issuer.fill('Loja Lda');
 });
 
@@ -173,7 +207,7 @@ test('keeps OCR and the file available for manual entry on AI failure', async ({
   await expect(page.getByLabel('Texto extraído')).toHaveValue('Invoice 123');
   await expect(page.getByText(png.name)).toBeVisible();
   await page.getByLabel('Nome do emitente').fill('Loja');
-  await expect(page.getByText('Guardar fatura')).toBeEnabled();
+  await expect(page.getByText('Guardar fatura')).toBeDisabled();
 });
 
 test('skips autofill on blank OCR', async ({ page }) => {

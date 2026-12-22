@@ -6,6 +6,7 @@
   --line: #dce5e3;
   --paper: #fff;
   --danger: #ac2931;
+  --danger-soft: #fff2f1;
   --radius: 14px;
   font: 16px/1.5 system-ui, sans-serif;
   color: var(--ink);
@@ -42,9 +43,10 @@ p { margin: 6px 0 18px; }
   background: var(--paper);
   cursor: pointer;
 }
-button:hover, .button:hover, .row:hover, summary:hover { background: #eff7f4; }
+button:where(:enabled):hover, .button:hover, .row:hover, summary:hover { background: #eff7f4; }
 .primary { background: var(--green); color: white; border-color: var(--green); }
-.primary:hover { background: #005243; }
+.primary:where(:not(:disabled)):hover { background: #005243; }
+.footer button:disabled { cursor: not-allowed; }
 button:disabled { opacity: .6; cursor: wait; }
 :focus-visible { outline: 3px solid #25897b; outline-offset: 3px; }
 .back { display: inline-block; color: var(--green); font-size: 14px; font-weight: 650; }
@@ -126,7 +128,12 @@ dialog { width: min(92vw, 440px); }
 dialog::backdrop { background: #12252677; }
 [role=alert], label small, .danger { color: var(--danger); }
 .danger { border-color: currentColor; }
-.danger:hover { background: #fff2f1; }
+.danger:hover { background: var(--danger-soft); }
+.grid .ng-touched.ng-invalid, form [aria-invalid=true] {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+.panel > p[role=alert] { font-weight: 600; }
 @media (max-width: 760px) {
   main { padding-block: 24px; }
   .grid, .tree { grid-template-columns: 1fr; }

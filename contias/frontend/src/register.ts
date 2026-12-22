@@ -134,7 +134,14 @@ export class Register {
     const remaining = control.value.filter(value => !code.startsWith(value));
     if (!control.value.includes(code)) remaining.push(code);
     control.setValue(remaining.sort());
-    control.markAsTouched();
+  }
+
+  leaveCategories(event: FocusEvent) {
+    const section = event.currentTarget;
+    if (section instanceof HTMLElement && event.relatedTarget instanceof Node && section.contains(event.relatedTarget)) {
+      return;
+    }
+    this.fields.categories.markAsTouched();
   }
 
   @ViewChild('uploadDialog')
@@ -176,15 +183,16 @@ export class Register {
     this.file = null;
   }
 
+  get attachmentError() {
+    return this.fileError || (this.upload && !this.file ? this.t.errors.file : '');
+  }
+
+  get canSave() {
+    return this.form.valid && !this.attachmentError && !this.busy() && !this.extracting();
+  }
+
   save() {
-    if (this.extracting() || this.busy()) return;
-    this.form.markAllAsTouched();
-    if (this.upload && !this.file) this.fileError ||= this.t.errors.file;
-    if (this.form.invalid || this.fileError) {
-      this.error.set(this.t.invalid);
-      document.querySelector<HTMLElement>('.ng-invalid:not(form), .invalid-file')?.focus();
-      return;
-    }
+    if (!this.canSave) return;
     this.busy.set(true);
     this.error.set('');
     const values = this.form.getRawValue();
