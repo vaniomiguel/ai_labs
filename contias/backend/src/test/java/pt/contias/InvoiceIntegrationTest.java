@@ -1,18 +1,16 @@
 package pt.contias;
 
+import java.io.ByteArrayOutputStream;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Set;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
-import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
-import org.junit.jupiter.api.BeforeEach;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
-import java.io.ByteArrayOutputStream;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,14 +24,31 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import pt.contias.domain.Document;
+import pt.contias.dto.InvoiceInput;
+import pt.contias.entity.Invoice;
+import pt.contias.exception.ExtractionFailed;
+import pt.contias.exception.InvalidInvoice;
+import pt.contias.exception.MissingInvoice;
+import pt.contias.logging.InvoiceFlowLog;
+import pt.contias.repository.InvoiceQueue;
+import pt.contias.scheduling.InvoiceWorker;
+import pt.contias.service.InvoiceProcessor;
+import pt.contias.service.InvoiceService;
+import pt.contias.service.autofill.InvoiceAutofill;
+import pt.contias.service.extraction.InvoiceExtraction;
+import pt.contias.support.FlowCapture;
+import pt.contias.support.TestDocuments;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -73,7 +88,7 @@ class InvoiceIntegrationTest {
 
     @Test
     void previewNewAndStoredPdfWithoutMutatingInvoice() throws Exception {
-        var bytes = InvoiceExtractionTest.pdf(false);
+        var bytes = TestDocuments.pdf(false);
         var file = new MockMultipartFile("file", "fatura.pdf", "application/pdf", bytes);
         var expected = org.springframework.test.web.servlet.result.MockMvcResultMatchers
                 .jsonPath("$.text").value("Primeira\n\nUltima");
@@ -128,7 +143,7 @@ class InvoiceIntegrationTest {
     }
 
     private long upload(String name) throws Exception {
-        var file = new MockMultipartFile("file", name, "application/pdf", InvoiceExtractionTest.pdf(false));
+        var file = new MockMultipartFile("file", name, "application/pdf", TestDocuments.pdf(false));
         mvc.perform(multipart("/api/invoices/upload").file(file)).andExpect(status().isCreated());
         var row = service.list(0, true).items().getFirst();
         assertEquals(Invoice.Status.WAITING, row.status());
@@ -163,16 +178,20 @@ class InvoiceIntegrationTest {
     }
 
     private InvoiceWorker worker() {
-        return new InvoiceWorker(source, extraction, autofill, flow);
+        return worker(extraction);
+    }
+
+    private InvoiceWorker worker(InvoiceExtraction reader) {
+        return new InvoiceWorker(new InvoiceQueue(source), new InvoiceProcessor(reader, autofill, flow));
     }
 
     @Test
     void tracesMixedPdfFromUploadThroughReviewAndEdit() throws Exception {
-        var document = new Document("private.pdf", "application/pdf", InvoiceExtractionTest.pdf(true));
+        var document = new Document("private.pdf", "application/pdf", TestDocuments.pdf(true));
         long id = service.enqueue(document);
         var reader = new InvoiceExtraction(image -> "private scan");
         when(autofill.suggest(anyString())).thenReturn(Map.of("issuer", "private issuer"));
-        new InvoiceWorker(source, reader, autofill, flow).processNext();
+        worker(reader).processNext();
         assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
         var input = entry("private issuer", InvoiceInput.FileAction.KEEP, "private text");
         service.edit(id, input, null);
@@ -280,6 +299,21 @@ class InvoiceIntegrationTest {
         assertNull(service.details(id).processingError());
         assertTrue(service.list(0, true).items().isEmpty());
         assertThrows(InvalidInvoice.class, () -> service.retry(id));
+    }
+
+    @Test
+    void skipsReviewWhenInvoiceLeavesProcessingDuringExtraction() throws Exception {
+        long id = upload("changed.pdf");
+        when(extraction.extract(any(), any())).thenAnswer(call -> {
+            db.sql("update invoice set status = 'TO_REVIEW', extract_text = 'updated' where id = ?")
+                    .param(id).update();
+            return "obsolete";
+        });
+
+        worker().processNext();
+
+        assertEquals("updated", service.details(id).extractText());
+        assertTrue(logs.events(id).contains("REVIEW_SKIPPED"));
     }
 
     @Test

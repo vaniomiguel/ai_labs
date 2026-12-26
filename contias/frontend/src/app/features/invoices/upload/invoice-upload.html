@@ -1,0 +1,26 @@
+<a routerLink="/" class="back">← {{ t.back }}</a>
+<div class="top"><h1>{{ t.upload }}</h1><small>{{ t.required }}</small></div>
+<input #picker hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.webp" (change)="choose(picker)">
+<dialog #uploadDialog aria-labelledby="upload-title" (cancel)="cancelUpload()">
+  @if (uploaded()) {
+    <h2 id="upload-title">{{ t.uploaded }}</h2>
+    <p role="status">{{ t.queued }}</p>
+    <div class="actions">
+      <button type="button" class="primary" autofocus (click)="cancelUpload()">OK</button>
+    </div>
+  } @else {
+    <h2 id="upload-title">{{ t.fields.file }}</h2>
+    @if (busy() || (!ready() && !error())) {
+      <p role="status">{{ t.loading }}</p>
+    } @else if (ready()) {
+      <p>{{ t.formats }} {{ limit / 1048576 }} MB. {{ t.one }}</p>
+    }
+    @if (fileError || error()) { <p role="alert">{{ fileError || error() }}</p> }
+    <div class="actions">
+      <button type="button" (click)="cancelUpload()">{{ t.cancel }}</button>
+      <button type="button" class="primary" autofocus [disabled]="!ready() || busy()" (click)="picker.click()">
+        {{ t.choose }}
+      </button>
+    </div>
+  }
+</dialog>

@@ -71,7 +71,7 @@ main .back { margin-block-end: 19px; }
   box-shadow: 0 3px 6px #16302b05;
   overflow-wrap: anywhere;
 }
-.panel + .panel { margin-block-start: 18px; }
+fieldset > app-category-picker { display: block; margin-block: 18px; }
 .mobile-label { display: none; }
 .filters { height: auto; gap: 8px; margin-bottom: 16px; }
 .state { color: var(--green); font-weight: 600; }

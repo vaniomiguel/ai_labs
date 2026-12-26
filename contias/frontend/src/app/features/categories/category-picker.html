@@ -1,0 +1,41 @@
+@let categoryError = selection().touched && selection().invalid;
+<section class="panel" role="group" aria-labelledby="categories-title"
+  [attr.aria-invalid]="categoryError" [attr.aria-describedby]="categoryError ? 'categories-error' : null"
+  (focusout)="leaveCategories($event)">
+  <h2 id="categories-title">{{ t.fields.categories }} *</h2>
+  @if (categoryError) {
+    <p id="categories-error" role="alert">{{ t.errors.categories }}</p>
+  } @else {
+    <p>{{ t.categoryHint }}</p>
+  }
+  <div class="chips">
+    @for (code of selection().value; track code) {
+      <button type="button" (click)="toggle(code)">{{ code }} · {{ labels.get(code) }} ×</button>
+    }
+  </div>
+  <label>{{ t.categorySearch }}
+    <input type="search" [formControl]="categoryQuery" (keydown.enter)="$event.preventDefault()">
+  </label>
+  @if (categoryStatus() === 'loading') {
+    <p role="status">{{ t.loading }}</p>
+  } @else if (categoryStatus() === 'error') {
+    <p role="alert">{{ t.failed }}</p>
+  } @else if (!groups.length) {
+    <p role="status">{{ t.noCategories }}</p>
+  } @else {
+    <div class="tree">
+      @for (group of groups; track group.code) {
+        <details [open]="categoryStatus() === 'matches'">
+          <summary>{{ group.code }} · {{ group.label }}</summary>
+          @for (item of children.get(group.code); track item.code) {
+            <label class="choice" [class.nested]="item.parent !== group.code">
+              <input type="checkbox" [checked]="selection().value.includes(item.code)"
+                [disabled]="ancestor(item.code)" (change)="toggle(item.code)">
+              {{ item.code }} · {{ item.label }}
+            </label>
+          }
+        </details>
+      }
+    </div>
+  }
+</section>
