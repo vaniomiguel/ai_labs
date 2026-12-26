@@ -26,12 +26,28 @@ class InvoiceExtraction {
         this.ocr = ocr;
     }
 
-    String extract(Document file) {
-        return extract(file, DOCUMENT_TIMEOUT);
+    String extract(Document file, InvoiceFlowLog.Trace trace) {
+        return extract(file, DOCUMENT_TIMEOUT, trace);
     }
 
-    String extract(Document file, Duration timeout) {
-        var task = new FutureTask<>(() -> process(file));
+    String extract(Document file, Duration timeout, InvoiceFlowLog.Trace trace) {
+        if (trace == InvoiceFlowLog.Trace.OFF) return run(file, timeout, ocr);
+        var document = new DocumentOcrLog(trace, ocr);
+        trace.event("EXTRACTION_STARTED");
+        try {
+            String text = run(file, timeout, document);
+            document.finish(null);
+            trace.event("EXTRACTION_FINISHED");
+            return text;
+        } catch (RuntimeException failure) {
+            document.finish(failure);
+            trace.event("EXTRACTION_FAILED reason=" + InvoiceFlowLog.Trace.reason(failure));
+            throw failure;
+        }
+    }
+
+    private String run(Document file, Duration timeout, ImageOcr engine) {
+        var task = new FutureTask<>(() -> process(file, engine));
         Thread.startVirtualThread(task);
         try {
             return task.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -45,12 +61,12 @@ class InvoiceExtraction {
         }
     }
 
-    private String process(Document file) throws IOException, InterruptedException {
+    private String process(Document file, ImageOcr engine) throws IOException, InterruptedException {
         if (!slots.tryAcquire()) throw new ExtractionFailed("OCR busy");
         try {
             String text = file.mediaType().equals("application/pdf")
-                    ? new PdfExtraction(ocr).read(file.content())
-                    : ocr.recognize(readImage(file.content()));
+                    ? new PdfExtraction(engine).read(file.content())
+                    : engine.recognize(readImage(file.content()));
             if (text.isBlank()) throw new ExtractionFailed("No text");
             return text;
         } finally {

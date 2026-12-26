@@ -1,6 +1,7 @@
 package pt.contias;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Set;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -13,6 +14,7 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import java.io.ByteArrayOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +27,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -34,6 +38,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = "invoice.worker.enabled=false")
 class InvoiceIntegrationTest {
+    @RegisterExtension
+    final FlowCapture logs = new FlowCapture();
+
     @Test
     void searchesSelectableCategoriesInCodeOrder() throws Exception {
         assertCategoryCodes(" AGUA ", "6243");
@@ -76,6 +83,9 @@ class InvoiceIntegrationTest {
         long id = service.list(0, false).items().getFirst().id();
         mvc.perform(multipart("/api/invoices/" + id + "/extract")).andExpect(expected);
         assertNull(service.details(id).extractText());
+        assertTrue(logs.messages().getFirst().startsWith("request="));
+        assertEquals(List.of("SAVED", "EXTRACTION_STARTED", "OCR_SKIPPED", "EXTRACTION_FINISHED"), logs.events(id));
+        assertFalse(logs.messages().toString().contains("fatura.pdf"));
         mvc.perform(multipart("/api/invoices/extract")).andExpect(status().isBadRequest());
         mvc.perform(multipart("/api/invoices/-1/extract")).andExpect(status().isNotFound());
     }
@@ -95,6 +105,7 @@ class InvoiceIntegrationTest {
     }
 
     private final InvoiceService service;
+    private final InvoiceFlowLog flow;
     private final JdbcClient db;
     private MockMvc mvc;
     private final DataSource source;
@@ -102,8 +113,9 @@ class InvoiceIntegrationTest {
     private final InvoiceAutofill autofill = mock(InvoiceAutofill.class);
 
     @Autowired
-    InvoiceIntegrationTest(InvoiceService service, JdbcClient db, DataSource source) {
+    InvoiceIntegrationTest(InvoiceService service, JdbcClient db, DataSource source, InvoiceFlowLog flow) {
         this.source = source;
+        this.flow = flow;
         this.service = service;
         this.db = db;
     }
@@ -146,17 +158,37 @@ class InvoiceIntegrationTest {
         var edit = VALID.replaceFirst("}", ",\"fileAction\":\"KEEP\"}");
         mvc.perform(multipart(HttpMethod.PUT, url).file(fields(edit))).andExpect(status().isConflict());
         mvc.perform(delete(url)).andExpect(status().isConflict());
+        assertTrue(logs.messages().contains("invoice=" + id + " UPDATE_FAILED httpStatus=409"));
     }
 
     private InvoiceWorker worker() {
-        return new InvoiceWorker(source, extraction, autofill);
+        return new InvoiceWorker(source, extraction, autofill, flow);
+    }
+
+    @Test
+    void tracesMixedPdfFromUploadThroughReviewAndEdit() throws Exception {
+        var document = new Document("private.pdf", "application/pdf", InvoiceExtractionTest.pdf(true));
+        long id = service.enqueue(document);
+        var reader = new InvoiceExtraction(image -> "private scan");
+        when(autofill.suggest(anyString())).thenReturn(Map.of("issuer", "private issuer"));
+        new InvoiceWorker(source, reader, autofill, flow).processNext();
+        assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
+        var input = entry("private issuer", InvoiceInput.FileAction.KEEP, "private text");
+        service.edit(id, input, null);
+        service.edit(id, input, null);
+
+        assertEquals(List.of("UPLOADED", "PROCESSING", "EXTRACTION_STARTED", "OCR_STARTED", "OCR_FINISHED",
+                "EXTRACTION_FINISHED", "AI_STARTED", "AI_FINISHED", "TO_REVIEW", "SAVED", "EDITED"), logs.events(id));
+        assertEquals("invoice=" + id + " UPLOADED status=WAITING", logs.messages().getFirst());
+        assertEquals("invoice=" + id + " EDITED status=SAVED", logs.messages().getLast());
+        assertFalse(logs.messages().toString().contains("private"));
     }
 
     @Test
     void uploadIsLockedUntilReviewAndEachValidSaveUpdatesTime() throws Exception {
         long id = upload("a.pdf");
         assertRestricted(id);
-        when(extraction.extract(any())).thenReturn("text");
+        when(extraction.extract(any(), any())).thenReturn("text");
         when(autofill.suggest("text")).thenReturn(Map.of("issuer", "Loja", "total", "10.30"));
         worker().processNext();
         assertTrue(service.list(0, true).items().isEmpty());
@@ -177,13 +209,15 @@ class InvoiceIntegrationTest {
         assertNotNull(saved.lastSavedAt());
         service.edit(id, edit, null);
         assertTrue(service.details(id).lastSavedAt().isAfter(saved.lastSavedAt()));
+        assertEquals(List.of("UPLOADED", "UPDATE_FAILED", "PROCESSING", "AI_STARTED", "AI_FINISHED", "TO_REVIEW",
+                "UPDATE_FAILED", "SAVED", "EDITED"), logs.events(id));
     }
 
     @Test
     void failuresReleaseQueueAndKeepAvailableData() throws Exception {
         long first = upload("a.pdf");
         long second = upload("b.pdf");
-        when(extraction.extract(any())).thenThrow(new ExtractionFailed("OCR")).thenReturn("OCR text");
+        when(extraction.extract(any(), any())).thenThrow(new ExtractionFailed("OCR")).thenReturn("OCR text");
         when(autofill.suggest("OCR text")).thenThrow(new ExtractionFailed("AI"));
         worker().processNext();
         verifyNoInteractions(autofill);
@@ -195,13 +229,15 @@ class InvoiceIntegrationTest {
         assertEquals(Invoice.Status.TO_REVIEW, service.details(second).status());
         assertNull(service.details(second).issuer());
         assertEquals("b.pdf", service.file(second).filename());
+        assertTrue(logs.events(first).contains("AI_SKIPPED"));
+        assertTrue(logs.events(second).contains("AI_FAILED"));
     }
 
     @Test
     void onlyOneWorkerRunsAndInterruptedAiRestartsFromOcr() throws Exception {
         long first = upload("a.pdf");
         var started = new CountDownLatch(1);
-        when(extraction.extract(any())).thenAnswer(call -> call.getArgument(0, Document.class).filename());
+        when(extraction.extract(any(), any())).thenAnswer(call -> call.getArgument(0, Document.class).filename());
         when(autofill.suggest("a.pdf")).thenAnswer(call -> {
             started.countDown();
             new CountDownLatch(1).await(15, TimeUnit.SECONDS);
@@ -218,7 +254,7 @@ class InvoiceIntegrationTest {
             upload("c.pdf");
             worker().processNext();
             assertRestricted(first);
-            verify(extraction, times(1)).extract(any());
+            verify(extraction, times(1)).extract(any(), any());
         } finally {
             thread.interrupt();
             running.get(5, TimeUnit.SECONDS);
@@ -226,7 +262,10 @@ class InvoiceIntegrationTest {
         assertEquals(Invoice.Status.PROCESSING, service.list(0, true).items().getLast().status());
         worker().processNext();
         assertEquals("Recovered", service.details(first).issuer());
-        verify(extraction, times(2)).extract(argThat(file -> file.filename().equals("a.pdf")));
+        assertEquals(List.of("UPLOADED", "PROCESSING", "AI_STARTED", "UPDATE_FAILED", "AI_FAILED",
+                "PROCESSING_INTERRUPTED",
+                "RETRY", "AI_STARTED", "AI_FINISHED", "TO_REVIEW"), logs.events(first));
+        verify(extraction, times(2)).extract(argThat(file -> file.filename().equals("a.pdf")), any());
         worker().processNext();
         assertEquals("c.pdf", service.list(0, true).items().getFirst().filename());
         assertEquals(1, service.list(0, true).items().size());
@@ -265,6 +304,8 @@ class InvoiceIntegrationTest {
         assertEquals(2, items.size());
         assertTrue(items.getFirst().id() > items.getLast().id());
         assertEquals("IE00123A", service.details(items.getFirst().id()).taxId());
+        assertEquals(List.of("SAVED"), logs.events(items.getFirst().id()));
+        assertFalse(logs.messages().toString().contains("IE00123A"));
     }
 
     @Test
@@ -277,6 +318,16 @@ class InvoiceIntegrationTest {
                 .andExpect(status().isBadRequest());
         mvc.perform(multipart("/api/invoices").file(fields(VALID)).file(file))
                 .andExpect(status().isUnsupportedMediaType());
+        assertTrue(service.list(0, false).items().isEmpty());
+    }
+
+    @Test
+    void rolledBackCreationDoesNotReportSuccess(@Autowired PlatformTransactionManager transactions) {
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            service.create(entry("Private", null, null), null);
+            status.setRollbackOnly();
+        });
+        assertTrue(logs.messages().isEmpty());
         assertTrue(service.list(0, false).items().isEmpty());
     }
 

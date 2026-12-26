@@ -20,10 +20,12 @@ class InvoiceController {
     private final InvoiceExtraction extraction;
     private final InvoiceAutofill autofill;
     private final DataSize maxFileSize;
+    private final InvoiceFlowLog flow;
 
-    InvoiceController(InvoiceService service, InvoiceExtraction extraction, InvoiceAutofill autofill,
+    InvoiceController(InvoiceService service, InvoiceExtraction extraction, InvoiceAutofill autofill, InvoiceFlowLog flow,
                       @Value("${spring.servlet.multipart.max-file-size}") DataSize maxFileSize) {
         this.service = service;
+        this.flow = flow;
         this.extraction = extraction;
         this.autofill = autofill;
         this.maxFileSize = maxFileSize;
@@ -35,19 +37,19 @@ class InvoiceController {
 
     @PostMapping("/invoices/autofill")
     Map<String, String> autofill(@RequestBody Extracted extracted) {
-        return autofill.suggest(extracted.text());
+        return flow.request().ai(extracted.text(), autofill::suggest);
     }
 
     @PostMapping("/invoices/extract")
     Extracted extract(MultipartHttpServletRequest request) throws IOException {
         var file = document(request);
         if (file == null) throw new InvalidInvoice("file");
-        return new Extracted(extraction.extract(file));
+        return new Extracted(extraction.extract(file, flow.request()));
     }
 
     @PostMapping("/invoices/{id}/extract")
     Extracted extractSaved(@PathVariable long id) {
-        return new Extracted(extraction.extract(service.file(id)));
+        return new Extracted(extraction.extract(service.file(id), flow.invoice(id)));
     }
 
     @GetMapping("/categories")

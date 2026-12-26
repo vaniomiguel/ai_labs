@@ -25,10 +25,12 @@ class InvalidInvoice extends RuntimeException {
 class InvoiceService {
     private final Invoices invoices;
     private final InvoiceQueries queries;
+    private final InvoiceFlowLog flow;
 
-    InvoiceService(Invoices invoices, InvoiceQueries queries) {
+    InvoiceService(Invoices invoices, InvoiceQueries queries, InvoiceFlowLog flow) {
         this.invoices = invoices;
         this.queries = queries;
+        this.flow = flow;
     }
 
     Page list(int page, boolean pending) {
@@ -69,6 +71,7 @@ class InvoiceService {
         if (file == null) throw new InvalidInvoice("file");
         var invoice = invoices.save(new Invoice());
         queries.replaceFile(invoice.id, file);
+        flow.afterCommit(invoice, "UPLOADED");
         return invoice.id;
     }
 
@@ -80,6 +83,7 @@ class InvoiceService {
         invoice.update(input);
         invoices.save(invoice);
         if (file != null) queries.replaceFile(invoice.id, file);
+        flow.afterCommit(invoice, "SAVED");
         return invoice.id;
     }
 
@@ -90,9 +94,11 @@ class InvoiceService {
             throw new InvalidInvoice("fileAction");
         }
         var invoice = locked(id);
+        boolean firstSave = invoice.status == Invoice.Status.TO_REVIEW;
         checkCategories(input.categories());
         invoice.update(input);
         if (action != KEEP) queries.replaceFile(id, file);
+        flow.afterCommit(invoice, firstSave ? "SAVED" : "EDITED");
     }
 
     private void checkCategories(Set<String> selected) {

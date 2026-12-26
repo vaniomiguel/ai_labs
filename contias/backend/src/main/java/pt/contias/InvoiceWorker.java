@@ -18,8 +18,10 @@ class InvoiceWorker {
     private final DataSource source;
     private final InvoiceExtraction extraction;
     private final InvoiceAutofill autofill;
+    private final InvoiceFlowLog flow;
 
-    InvoiceWorker(DataSource source, InvoiceExtraction extraction, InvoiceAutofill autofill) {
+    InvoiceWorker(DataSource source, InvoiceExtraction extraction, InvoiceAutofill autofill, InvoiceFlowLog flow) {
+        this.flow = flow;
         this.source = source;
         this.extraction = extraction;
         this.autofill = autofill;
@@ -34,7 +36,7 @@ class InvoiceWorker {
                 return;
             }
             try {
-                claim(db).ifPresent(id -> process(db, id));
+                claim(db).ifPresent(job -> process(db, job));
             } finally {
                 releaseLock(db);
             }
@@ -51,32 +53,50 @@ class InvoiceWorker {
         }
     }
 
-    private Optional<Long> claim(JdbcClient db) {
+    private record Claim(long id, boolean retry) {}
+
+    private Optional<Claim> claim(JdbcClient db) {
         return db.sql("""
-                update invoice set status = 'PROCESSING'
-                where id = (select id from invoice where status in ('PROCESSING', 'WAITING')
-                            order by (status = 'PROCESSING') desc, created_at, id limit 1)
-                returning id
-                """).query(Long.class).optional();
+                update invoice i set status = 'PROCESSING'
+                from (select id, status from invoice where status in ('PROCESSING', 'WAITING')
+                      order by (status = 'PROCESSING') desc, created_at, id limit 1) candidate
+                where i.id = candidate.id
+                returning i.id, candidate.status = 'PROCESSING' as retry
+                """).query((row, index) -> new Claim(row.getLong("id"), row.getBoolean("retry"))).optional();
     }
 
-    private void process(JdbcClient db, long id) {
+    private void process(JdbcClient db, Claim job) {
+        var trace = flow.invoice(job.id());
+        trace.event(job.retry() ? "RETRY status=PROCESSING" : "PROCESSING status=PROCESSING");
+        try {
+            prepareReview(db, job.id(), trace);
+        } catch (RuntimeException failure) {
+            trace.event("PROCESSING_FAILED reason=ERROR");
+            throw failure;
+        }
+    }
+
+    private void prepareReview(JdbcClient db, long id, InvoiceFlowLog.Trace trace) {
         var file = new InvoiceQueries(db).file(id);
         String text = null;
         Map<String, String> fields = Map.of();
         try {
-            text = extraction.extract(file).replace("\0", "");
-            if (!text.isBlank()) fields = suggest(text);
+            text = extraction.extract(file, trace).replace("\0", "");
+            fields = trace.ai(text, this::suggest);
         } catch (ExtractionFailed failure) {
-            // Keep any OCR text for manual review. Shutdown leaves the job for recovery.
+            if (text == null) trace.event("AI_SKIPPED reason=EXTRACTION_FAILED");
         }
-        if (Thread.currentThread().isInterrupted()) return;
-        db.sql("""
+        if (Thread.currentThread().isInterrupted()) {
+            trace.event("PROCESSING_INTERRUPTED status=PROCESSING");
+            return;
+        }
+        int updated = db.sql("""
                 update invoice set status = 'TO_REVIEW', extract_text = ?, issuer = ?, tax_id = ?,
                     number = ?, issue_date = cast(? as date), total = cast(? as numeric), description = ?
                 where id = ? and status = 'PROCESSING'
                 """).params(text, fields.get("issuer"), fields.get("taxId"), fields.get("number"),
                         fields.get("issueDate"), fields.get("total"), fields.get("description"), id).update();
+        trace.event(updated == 1 ? "TO_REVIEW status=TO_REVIEW" : "REVIEW_SKIPPED reason=STATUS_CHANGED");
     }
 
     private Map<String, String> suggest(String text) {

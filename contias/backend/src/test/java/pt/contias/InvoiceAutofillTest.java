@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -15,6 +16,9 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InvoiceAutofillTest {
+    @RegisterExtension
+    final FlowCapture logs = new FlowCapture();
+
     private final JsonMapper json = JsonMapper.builder().build();
 
     @Test
@@ -55,7 +59,12 @@ class InvoiceAutofillTest {
         var service = new InvoiceAutofill(prompt -> response("""
                 {"taxId":"??","issueDate":"31/02/2026","description":null,"number":[],"total":42.55}
                 """), json);
-        assertEquals(Map.of("total", "42.55"), service.suggest("Total 42.55"));
+        var trace = FlowCapture.development().request();
+        var fields = trace.ai("Total 42.55", service::suggest);
+        assertEquals(Map.of("total", "42.55"), fields);
+        assertEquals(2, logs.messages().size());
+        assertTrue(logs.messages().getLast().startsWith(trace.key() + " AI_FINISHED durationMs="));
+        assertFalse(logs.messages().toString().contains("42.55"));
     }
 
     @ParameterizedTest
