@@ -114,12 +114,18 @@ test('upload requires a file but allows missing text after OCR fails', async ({ 
   await page.getByRole('button', { name: 'OK' }).click();
   const row = page.locator('.row').filter({ hasText: name });
   await expect(row).toContainText('Por rever', { timeout: 15000 });
+  await page.getByText('Pendentes', { exact: true }).click();
+  await expect(page.getByRole('group', { name }).getByText(/Falha na extração/)).toBeVisible();
+  await row.click();
+  await page.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(row).toContainText('Por rever', { timeout: 15000 });
   await row.click();
   await page.getByText('Editar fatura').click();
   await expect(page.getByLabel('Valor total')).toHaveValue('');
   await expect(page.getByText('Guardar fatura')).toBeDisabled();
   await fillInvoice(page, issuer);
   await save(page, issuer);
+  await expect(page.getByText('Tentar novamente')).toHaveCount(0);
   await page.getByText('Editar fatura').click();
   await page.route('**/api/invoices/*/extract', route => route.fulfill({ json: { text: 'Recuperado' } }));
   await page.getByRole('button', { name: 'Extrair texto' }).click();
@@ -148,6 +154,27 @@ async function invoiceScan(page: Page, format: string) {
   }, mimeType);
   return { name: 'scan.' + format, mimeType, buffer: Buffer.from(bytes, 'base64') };
 }
+
+test('retry from the list refreshes a failed AI invoice without losing the filter', async ({ page }) => {
+  const invoice = { id: 8, filename: 'AI.pdf', status: 'TO_REVIEW', processingError: 'AI', categories: [] };
+  let queued = false;
+  await page.route('**/api/invoices?*', route => {
+    const items = queued ? [{ ...invoice, status: 'WAITING' }] : [invoice];
+    return route.fulfill({ json: { items, more: false } });
+  });
+  await page.route('**/api/invoices/8/retry', route => {
+    expect(route.request().method()).toBe('POST');
+    queued = true;
+    return route.fulfill({ status: 202 });
+  });
+  await page.goto('/#/?pending=true');
+  await expect(page.getByText('Falha no preenchimento por IA')).toBeVisible();
+  await page.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(page.getByText('Em espera')).toBeVisible();
+  await expect(page.getByText('Pendentes', { exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.row[href]')).toHaveCount(0);
+  await expect(page.getByText('Tentar novamente')).toHaveCount(0);
+});
 
 test('pending rows stay locked and refresh until ready for review', async ({ page }) => {
   const waiting = { id: 2, filename: 'b.pdf', status: 'WAITING', categories: [] };

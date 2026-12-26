@@ -50,7 +50,11 @@ O PDFBox lê o texto dos PDF no processo Java. Para imagens e páginas digitaliz
 
 Em **Carregar fatura**, a aplicação guarda o ficheiro e a fatura na mesma transação e confirma a receção. Pode sair do ecrã ou carregar mais ficheiros. O filtro **Pendentes** mostra as faturas **Em espera** e **Em processamento**. Enquanto estiverem nesses estados, não pode abrir, alterar, descarregar ou eliminar as faturas.
 
-A fila fica no PostgreSQL. O backend processa uma fatura de cada vez por ordem de chegada. Após uma interrupção, recomeça a extração da fatura em curso antes de passar à seguinte. A lista atualiza-se a cada três segundos enquanto houver faturas pendentes visíveis.
+A fila fica no PostgreSQL. O backend processa uma fatura de cada vez por ordem de chegada. Após uma interrupção, retoma a fatura em curso antes de passar à seguinte. A lista atualiza-se a cada três segundos enquanto houver faturas visíveis em espera ou em processamento.
+
+Se a extração de texto, o preenchimento por IA ou outra etapa falhar, a fatura fica **Por rever**, com um aviso em **Todas** e **Pendentes**. Pode abrir a fatura e preenchê-la manualmente. Ao guardar, o aviso desaparece e a fatura sai de **Pendentes**.
+
+Escolha **Tentar novamente** na lista ou nos detalhes para voltar a colocar a fatura na fila. Se já houver texto, a aplicação reutiliza-o. Caso contrário, repete a extração antes de chamar a IA. A nova tentativa só preenche campos vazios. Se tiver êxito, a fatura sai de **Pendentes** e continua **Por rever** em **Todas**.
 
 No registo manual e na edição, selecionar um ficheiro inicia a extração de texto no formulário. Pode editar os outros campos durante a extração. Só ao guardar é que a aplicação regista essas alterações.
 
@@ -62,7 +66,7 @@ Cada extração de texto tem um limite de 90 segundos. Na extração manual, se 
 
 Para usar o preenchimento automático, inicie o Ollama e execute `ollama pull qwen3.5:9b` no servidor do modelo. O Spring AI liga-se ao Ollama em `http://localhost:11434` no perfil local e em `http://host.docker.internal:11434` no Compose de desenvolvimento. Para usar outro endereço acessível ao backend, defina `SPRING_AI_OLLAMA_BASE_URL`.
 
-Ao carregar a primeira versão do ficheiro em **Carregar fatura**, a aplicação envia o texto extraído ao modelo com os nomes dos seis campos. Sem texto, não há pedido ao modelo. Se a extração ou a análise falhar, a fatura passa na mesma a **Por rever**, com os dados disponíveis. A aplicação aguarda até cinco minutos pela resposta do modelo. O ficheiro e o texto ficam disponíveis no formulário. Substituir o ficheiro ou repetir a extração não volta a chamar o modelo.
+Ao carregar a primeira versão do ficheiro em **Carregar fatura**, a aplicação envia o texto extraído ao modelo com os nomes dos seis campos. Sem texto, não há pedido ao modelo. A aplicação aguarda até cinco minutos pela resposta do modelo e não repete automaticamente pedidos falhados. O ficheiro e o texto disponível ficam no formulário. Substituir o ficheiro ou usar **Extrair texto** no formulário não volta a chamar o modelo.
 
 ## Registar faturas
 

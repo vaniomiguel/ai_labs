@@ -22,6 +22,12 @@ export const copy = {
   status: { WAITING: 'Em espera', PROCESSING: 'Em processamento', TO_REVIEW: 'Por rever', SAVED: 'Guardada' },
   all: 'Todas', pending: 'Pendentes', noPending: 'Não há faturas pendentes.',
   state: 'Estado', lastSaved: 'Última gravação',
+  processingError: {
+    OCR: 'Falha na extração de texto (OCR)',
+    AI: 'Falha no preenchimento por IA',
+    PROCESSING: 'Falha no processamento'
+  },
+  recovery: 'Pode tentar novamente ou editar a fatura manualmente. A nova tentativa só preenche campos vazios.',
   pendingMessage: 'A fatura ainda não está disponível. Aguarde o fim do processamento.',
   replaceText: 'Substituir o texto atual pelo texto extraído do ficheiro?',
   extractionWarning: 'Não foi possível extrair o texto. Pode guardar a fatura e tentar novamente mais tarde.',

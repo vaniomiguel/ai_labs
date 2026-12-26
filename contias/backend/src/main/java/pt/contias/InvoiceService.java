@@ -76,6 +76,16 @@ class InvoiceService {
     }
 
     @Transactional
+    void retry(long id) {
+        var invoice = locked(id);
+        if (invoice.status != Invoice.Status.TO_REVIEW || invoice.processingError == null) {
+            throw new InvalidInvoice("status");
+        }
+        invoice.status = Invoice.Status.WAITING;
+        flow.afterCommit(invoice, "RETRY_REQUESTED");
+    }
+
+    @Transactional
     long create(InvoiceInput input, Document file) {
         if (input.fileAction() != null) throw new InvalidInvoice("fileAction");
         checkCategories(input.categories());

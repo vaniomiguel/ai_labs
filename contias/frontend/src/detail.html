@@ -8,6 +8,13 @@
       <a class="button primary" [routerLink]="['/faturas', i.id, 'editar']">{{ t.edit }}</a>
     </div>
   </div>
+  @if (i.processingError) {
+    <div class="processing-warning actions">
+      <strong>{{ t.processingError[i.processingError] }}</strong>
+      <span>{{ t.recovery }}</span>
+      <app-retry [id]="i.id" (queued)="showQueue()" />
+    </div>
+  }
   <article class="panel">
     <div class="top"><h2>{{ i.issuer || i.file?.filename || '—' }}</h2><h2>{{ money(i.total) }}</h2></div>
     <dl class="grid">

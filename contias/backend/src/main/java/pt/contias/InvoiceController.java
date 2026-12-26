@@ -81,6 +81,12 @@ class InvoiceController {
         return new Created(service.enqueue(document(request)));
     }
 
+    @PostMapping("/invoices/{id}/retry")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    void retry(@PathVariable long id) {
+        service.retry(id);
+    }
+
     @PutMapping("/invoices/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void edit(@PathVariable long id, @Valid @RequestPart InvoiceInput invoice,

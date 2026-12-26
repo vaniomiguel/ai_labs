@@ -77,6 +77,13 @@ main .back { margin-block-end: 19px; }
 .state { color: var(--green); font-weight: 600; }
 .saved, .row[aria-disabled] .state { color: var(--muted); }
 .ledger { padding: 0; }
+.processing-warning {
+  padding: 12px 24px;
+  color: var(--danger);
+  background: var(--danger-soft);
+  font-size: 14px;
+}
+.processing-warning + .panel { margin-block-start: 16px; }
 .row {
   display: grid;
   grid-template-columns: 1.3fr .8fr 90px 1.2fr 118px 100px .9fr 16px;

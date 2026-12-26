@@ -12,6 +12,7 @@ export function isPending(status: Status) {
 
 export interface Summary {
   status: Status;
+  processingError: 'OCR' | 'AI' | 'PROCESSING' | null;
   lastSavedAt: string | null;
   id: number;
   issuer: string | null;
@@ -27,7 +28,7 @@ export interface Details extends Summary {
   extractText: string | null;
   file: { filename: string; mediaType: string; sizeBytes: number } | null;
 }
-export type Entry = Omit<Details, 'id' | 'file' | 'status' | 'lastSavedAt'>;
+export type Entry = Omit<Details, 'id' | 'file' | 'status' | 'processingError' | 'lastSavedAt'>;
 export type Mode = 'manual' | 'upload' | 'edit';
 
 const endpoint = '/api/invoices';
@@ -72,6 +73,7 @@ export class Api {
     return this.http.get<Page>(endpoint, { params: { page, pending } });
   }
   load(id: number) { return this.http.get<Details>(endpoint + '/' + id); }
+  retry(id: number) { return this.http.post<void>(endpoint + '/' + id + '/retry', null); }
   delete(id: number) { return this.http.delete<void>(endpoint + '/' + id); }
 
   extract(file: File | null, id: number) {

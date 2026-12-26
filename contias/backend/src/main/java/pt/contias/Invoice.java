@@ -14,6 +14,9 @@ class Invoice {
     enum Status { WAITING, PROCESSING, TO_REVIEW, SAVED }
     @Enumerated(EnumType.STRING)
     Status status = Status.WAITING;
+    enum ProcessingError { OCR, AI, PROCESSING }
+    @Enumerated(EnumType.STRING)
+    ProcessingError processingError;
     Instant lastSavedAt;
     LocalDate issueDate;
     @Column(precision = 19, scale = 2)
@@ -36,6 +39,7 @@ class Invoice {
 
     void update(InvoiceInput input) {
         status = Status.SAVED;
+        processingError = null;
         lastSavedAt = Instant.now();
         issueDate = input.issueDate();
         total = new BigDecimal(input.total());

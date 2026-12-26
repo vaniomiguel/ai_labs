@@ -53,7 +53,7 @@ class InvoiceWorker {
         }
     }
 
-    private record Claim(long id, boolean retry) {}
+    private record Claim(long id, boolean retry, String text) {}
 
     private Optional<Claim> claim(JdbcClient db) {
         return db.sql("""
@@ -61,42 +61,61 @@ class InvoiceWorker {
                 from (select id, status from invoice where status in ('PROCESSING', 'WAITING')
                       order by (status = 'PROCESSING') desc, created_at, id limit 1) candidate
                 where i.id = candidate.id
-                returning i.id, candidate.status = 'PROCESSING' as retry
-                """).query((row, index) -> new Claim(row.getLong("id"), row.getBoolean("retry"))).optional();
+                returning i.id, candidate.status = 'PROCESSING' as retry, i.extract_text
+                """).query((row, index) -> new Claim(row.getLong("id"), row.getBoolean("retry"),
+                        row.getString("extract_text"))).optional();
     }
 
     private void process(JdbcClient db, Claim job) {
         var trace = flow.invoice(job.id());
         trace.event(job.retry() ? "RETRY status=PROCESSING" : "PROCESSING status=PROCESSING");
         try {
-            prepareReview(db, job.id(), trace);
+            prepareReview(db, job, trace);
         } catch (RuntimeException failure) {
             trace.event("PROCESSING_FAILED reason=ERROR");
-            throw failure;
+            if (Thread.currentThread().isInterrupted()) throw failure;
+            db.sql("""
+                    update invoice set status = 'TO_REVIEW', processing_error = 'PROCESSING'
+                    where id = ? and status = 'PROCESSING'
+                    """).param(job.id()).update();
+            trace.event("TO_REVIEW status=TO_REVIEW");
         }
     }
 
-    private void prepareReview(JdbcClient db, long id, InvoiceFlowLog.Trace trace) {
-        var file = new InvoiceQueries(db).file(id);
-        String text = null;
+    private void prepareReview(JdbcClient db, Claim job, InvoiceFlowLog.Trace trace) {
+        String text = job.text();
+        Invoice.ProcessingError error = null;
         Map<String, String> fields = Map.of();
         try {
-            text = extraction.extract(file, trace).replace("\0", "");
+            if (text == null || text.isBlank()) {
+                var file = new InvoiceQueries(db).file(job.id());
+                text = extraction.extract(file, trace).replace("\0", "");
+            }
             fields = trace.ai(text, this::suggest);
         } catch (ExtractionFailed failure) {
-            if (text == null) trace.event("AI_SKIPPED reason=EXTRACTION_FAILED");
+            boolean noText = text == null || text.isBlank();
+            error = noText ? Invoice.ProcessingError.OCR : Invoice.ProcessingError.AI;
+            if (noText) trace.event("AI_SKIPPED reason=EXTRACTION_FAILED");
         }
         if (Thread.currentThread().isInterrupted()) {
             trace.event("PROCESSING_INTERRUPTED status=PROCESSING");
             return;
         }
-        int updated = db.sql("""
-                update invoice set status = 'TO_REVIEW', extract_text = ?, issuer = ?, tax_id = ?,
-                    number = ?, issue_date = cast(? as date), total = cast(? as numeric), description = ?
-                where id = ? and status = 'PROCESSING'
-                """).params(text, fields.get("issuer"), fields.get("taxId"), fields.get("number"),
-                        fields.get("issueDate"), fields.get("total"), fields.get("description"), id).update();
+        int updated = saveReview(db, job.id(), text, fields, error);
         trace.event(updated == 1 ? "TO_REVIEW status=TO_REVIEW" : "REVIEW_SKIPPED reason=STATUS_CHANGED");
+    }
+
+    private int saveReview(JdbcClient db, long id, String text, Map<String, String> fields,
+                           Invoice.ProcessingError error) {
+        return db.sql("""
+                update invoice set status = 'TO_REVIEW', processing_error = ?, extract_text = ?,
+                    issuer = coalesce(nullif(issuer, ''), ?), tax_id = coalesce(nullif(tax_id, ''), ?),
+                    number = coalesce(nullif(number, ''), ?), issue_date = coalesce(issue_date, cast(? as date)),
+                    total = coalesce(total, cast(? as numeric)), description = coalesce(nullif(description, ''), ?)
+                where id = ? and status = 'PROCESSING'
+                """).params(error == null ? null : error.name(), text,
+                        fields.get("issuer"), fields.get("taxId"), fields.get("number"),
+                        fields.get("issueDate"), fields.get("total"), fields.get("description"), id).update();
     }
 
     private Map<String, String> suggest(String text) {

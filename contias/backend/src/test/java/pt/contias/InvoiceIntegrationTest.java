@@ -32,6 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -231,6 +232,66 @@ class InvoiceIntegrationTest {
         assertEquals("b.pdf", service.file(second).filename());
         assertTrue(logs.events(first).contains("AI_SKIPPED"));
         assertTrue(logs.events(second).contains("AI_FAILED"));
+    }
+
+    @Test
+    void retriesAiUsingExistingTextAndOnlyFillsMissingValues() throws Exception {
+        long id = upload("ai.pdf");
+        String url = "/api/invoices/" + id;
+        when(extraction.extract(any(), any())).thenReturn("text");
+        when(autofill.suggest("text")).thenThrow(new ExtractionFailed("offline"))
+                .thenThrow(new ExtractionFailed("offline"))
+                .thenReturn(Map.of("issuer", "Other", "total", "5.00", "number", "FT 12"));
+        worker().processNext();
+        mvc.perform(get(url)).andExpect(jsonPath("$.processingError").value("AI"));
+        for (boolean pending : List.of(true, false)) {
+            mvc.perform(get("/api/invoices").param("pending", String.valueOf(pending)))
+                    .andExpect(jsonPath("$.items[0].processingError").value("AI"));
+        }
+        db.sql("update invoice set issuer = 'Manual', total = 12 where id = ?").param(id).update();
+        mvc.perform(post(url + "/retry")).andExpect(status().isAccepted());
+        mvc.perform(post(url + "/retry")).andExpect(status().isConflict());
+        worker().processNext();
+        assertEquals(Invoice.ProcessingError.AI, service.details(id).processingError());
+        service.retry(id);
+        worker().processNext();
+        verify(extraction, times(1)).extract(any(), any());
+        var review = service.details(id);
+        assertEquals("Manual", review.issuer());
+        assertEquals("12.00", review.total());
+        assertEquals("FT 12", review.number());
+        assertNull(review.processingError());
+        assertTrue(service.list(0, true).items().isEmpty());
+        mvc.perform(post(url + "/retry")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void retriesOcrBeforeAiAndClearsWarningOnManualSave() throws Exception {
+        long id = upload("ocr.pdf");
+        when(extraction.extract(any(), any())).thenThrow(new ExtractionFailed("OCR")).thenReturn("text");
+        when(autofill.suggest("text")).thenThrow(new ExtractionFailed("offline"));
+        worker().processNext();
+        assertEquals(Invoice.ProcessingError.OCR, service.details(id).processingError());
+        service.retry(id);
+        worker().processNext();
+        verify(extraction, times(2)).extract(any(), any());
+        assertEquals(Invoice.ProcessingError.AI, service.details(id).processingError());
+        service.edit(id, entry("Manual", InvoiceInput.FileAction.KEEP, "text"), null);
+        assertNull(service.details(id).processingError());
+        assertTrue(service.list(0, true).items().isEmpty());
+        assertThrows(InvalidInvoice.class, () -> service.retry(id));
+    }
+
+    @Test
+    void unexpectedErrorReleasesNextInvoice() throws Exception {
+        long first = upload("broken.pdf");
+        long second = upload("next.pdf");
+        when(extraction.extract(any(), any())).thenThrow(new IllegalStateException()).thenReturn("text");
+        worker().processNext();
+        assertEquals(Invoice.ProcessingError.PROCESSING, service.details(first).processingError());
+        worker().processNext();
+        assertEquals("text", service.details(second).extractText());
+        assertEquals(first, service.list(0, true).items().getFirst().id());
     }
 
     @Test

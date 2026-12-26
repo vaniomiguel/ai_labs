@@ -48,6 +48,12 @@
         </span>
         <strong class="amount">{{ money(i.total) }}</strong><span class="arrow">{{ locked ? '' : '›' }}</span>
       </a>
+      @if (!locked && i.processingError) {
+        <div class="processing-warning actions" role="group" [attr.aria-label]="i.filename || i.issuer">
+          <strong>{{ t.processingError[i.processingError] }}</strong>
+          <app-retry [id]="i.id" (queued)="refresh.next()" />
+        </div>
+      }
     } @empty {
       <div class="empty">
         <svg width="186" height="142" viewBox="0 0 186 142" aria-hidden="true">
