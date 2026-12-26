@@ -1,5 +1,8 @@
 # Repository guidance
 
+For work in Contias, also follow [the Contias conventions](contias/AGENTS.md)
+for Angular organization, Java and Spring layering, and verification.
+
 ## Automatic coding guidance
 
 - Before generating, editing, refactoring, or reviewing code, read and apply

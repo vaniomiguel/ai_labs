@@ -1,0 +1,69 @@
+name: Contias
+
+on:
+  push:
+    paths: ["AGENTS.md", "contias/**", ".github/workflows/contias.yml"]
+  pull_request:
+    paths: ["AGENTS.md", "contias/**", ".github/workflows/contias.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: contias
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          cache-dependency-path: contias/backend/pom.xml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: contias/frontend/package-lock.json
+      - name: Check and build Angular
+        working-directory: contias/frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Prepare disposable database and OCR
+        run: docker compose -f compose.local.yaml up --detach --wait db tesseract
+      - name: Check Java architecture and run integration tests
+        working-directory: contias/backend
+        env:
+          TEST_LOCAL_OCR: "true"
+        run: mvn -B verify
+      - name: Install Chromium
+        working-directory: contias/frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run browser regression tests
+        env:
+          CONTIAS_URL: http://127.0.0.1:8092
+        run: |
+          export SPRING_WEB_RESOURCES_STATIC_LOCATIONS="file:$PWD/frontend/dist/contias/browser/"
+          java -jar backend/target/contias-*.jar > backend/target/browser-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 \
+            --retry-max-time 45 --max-time 2 --output /dev/null "$CONTIAS_URL/api/categories"
+          npm --prefix frontend test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: contias-test-failures
+          path: |
+            contias/backend/target/surefire-reports/
+            contias/backend/target/browser-server.log
+            contias/frontend/test-results/
+      - name: Stop disposable services
+        if: always()
+        run: docker compose -f compose.local.yaml down --volumes
