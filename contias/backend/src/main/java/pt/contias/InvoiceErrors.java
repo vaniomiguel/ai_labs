@@ -9,6 +9,12 @@ import static org.springframework.http.HttpStatus.*;
 class InvoiceErrors {
     record Problem(String field) {}
 
+    @ExceptionHandler(PendingInvoice.class)
+    @ResponseStatus(CONFLICT)
+    Problem pending() {
+        return new Problem("status");
+    }
+
     @ExceptionHandler(ExtractionFailed.class)
     @ResponseStatus(SERVICE_UNAVAILABLE)
     Problem extractionFailed() {

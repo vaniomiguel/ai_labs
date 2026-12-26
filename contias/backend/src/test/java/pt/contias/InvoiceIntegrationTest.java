@@ -2,6 +2,12 @@ package pt.contias;
 
 import java.time.LocalDate;
 import java.util.Set;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import org.junit.jupiter.api.BeforeEach;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -26,7 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "invoice.worker.enabled=false")
 class InvoiceIntegrationTest {
     @Test
     void searchesSelectableCategoriesInCodeOrder() throws Exception {
@@ -64,10 +70,10 @@ class InvoiceIntegrationTest {
         var expected = org.springframework.test.web.servlet.result.MockMvcResultMatchers
                 .jsonPath("$.text").value("Primeira\n\nUltima");
         mvc.perform(multipart("/api/invoices/extract").file(file)).andExpect(expected);
-        assertTrue(service.list(0).items().isEmpty());
-        mvc.perform(multipart("/api/invoices/upload").file(fields(VALID)).file(file))
+        assertTrue(service.list(0, false).items().isEmpty());
+        mvc.perform(multipart("/api/invoices").file(fields(VALID)).file(file))
                 .andExpect(status().isCreated());
-        long id = service.list(0).items().getFirst().id();
+        long id = service.list(0, false).items().getFirst().id();
         mvc.perform(multipart("/api/invoices/" + id + "/extract")).andExpect(expected);
         assertNull(service.details(id).extractText());
         mvc.perform(multipart("/api/invoices/extract")).andExpect(status().isBadRequest());
@@ -91,9 +97,13 @@ class InvoiceIntegrationTest {
     private final InvoiceService service;
     private final JdbcClient db;
     private MockMvc mvc;
+    private final DataSource source;
+    private final InvoiceExtraction extraction = mock(InvoiceExtraction.class);
+    private final InvoiceAutofill autofill = mock(InvoiceAutofill.class);
 
     @Autowired
-    InvoiceIntegrationTest(InvoiceService service, JdbcClient db) {
+    InvoiceIntegrationTest(InvoiceService service, JdbcClient db, DataSource source) {
+        this.source = source;
         this.service = service;
         this.db = db;
     }
@@ -102,6 +112,124 @@ class InvoiceIntegrationTest {
     void prepare(@Autowired WebApplicationContext context) {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
         db.sql("truncate invoice cascade").update();
+    }
+
+    private long upload(String name) throws Exception {
+        var file = new MockMultipartFile("file", name, "application/pdf", InvoiceExtractionTest.pdf(false));
+        mvc.perform(multipart("/api/invoices/upload").file(file)).andExpect(status().isCreated());
+        var row = service.list(0, true).items().getFirst();
+        assertEquals(Invoice.Status.WAITING, row.status());
+        assertEquals(name, row.filename());
+        assertNull(row.lastSavedAt());
+        return row.id();
+    }
+
+    @Test
+    void filtersBeforePaginationAndShowsOriginalFilename() throws Exception {
+        long id = upload("pending.pdf");
+        for (int i = 0; i < 26; i++) service.create(entry("Saved", null, null), null);
+        assertTrue(service.list(0, false).more());
+        mvc.perform(get("/api/invoices").param("pending", "true"))
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value((int) id))
+                .andExpect(jsonPath("$.items[0].status").value("WAITING"))
+                .andExpect(jsonPath("$.items[0].attached").value(true))
+                .andExpect(jsonPath("$.items[0].filename").value("pending.pdf"))
+                .andExpect(jsonPath("$.more").value(false));
+    }
+
+    private void assertRestricted(long id) throws Exception {
+        var url = "/api/invoices/" + id;
+        mvc.perform(get(url)).andExpect(status().isConflict());
+        mvc.perform(get(url + "/file")).andExpect(status().isConflict());
+        mvc.perform(multipart(url + "/extract")).andExpect(status().isConflict());
+        var edit = VALID.replaceFirst("}", ",\"fileAction\":\"KEEP\"}");
+        mvc.perform(multipart(HttpMethod.PUT, url).file(fields(edit))).andExpect(status().isConflict());
+        mvc.perform(delete(url)).andExpect(status().isConflict());
+    }
+
+    private InvoiceWorker worker() {
+        return new InvoiceWorker(source, extraction, autofill);
+    }
+
+    @Test
+    void uploadIsLockedUntilReviewAndEachValidSaveUpdatesTime() throws Exception {
+        long id = upload("a.pdf");
+        assertRestricted(id);
+        when(extraction.extract(any())).thenReturn("text");
+        when(autofill.suggest("text")).thenReturn(Map.of("issuer", "Loja", "total", "10.30"));
+        worker().processNext();
+        assertTrue(service.list(0, true).items().isEmpty());
+        var draft = service.details(id);
+        assertEquals(Invoice.Status.TO_REVIEW, draft.status());
+        assertNull(draft.lastSavedAt());
+        assertEquals("Loja", draft.issuer());
+        assertEquals("10.30", draft.total());
+        assertNull(draft.issueDate());
+        String invalid = VALID.replace("6243", "bad").replaceFirst("}", ",\"fileAction\":\"KEEP\"}");
+        mvc.perform(multipart(HttpMethod.PUT, "/api/invoices/" + id).file(fields(invalid)))
+                .andExpect(status().isBadRequest());
+        assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
+        var edit = entry("Updated", InvoiceInput.FileAction.KEEP, "text");
+        service.edit(id, edit, null);
+        var saved = service.details(id);
+        assertEquals(Invoice.Status.SAVED, saved.status());
+        assertNotNull(saved.lastSavedAt());
+        service.edit(id, edit, null);
+        assertTrue(service.details(id).lastSavedAt().isAfter(saved.lastSavedAt()));
+    }
+
+    @Test
+    void failuresReleaseQueueAndKeepAvailableData() throws Exception {
+        long first = upload("a.pdf");
+        long second = upload("b.pdf");
+        when(extraction.extract(any())).thenThrow(new ExtractionFailed("OCR")).thenReturn("OCR text");
+        when(autofill.suggest("OCR text")).thenThrow(new ExtractionFailed("AI"));
+        worker().processNext();
+        verifyNoInteractions(autofill);
+        assertNull(service.details(first).total());
+        assertEquals(Invoice.Status.TO_REVIEW, service.details(first).status());
+        assertEquals(second, service.list(0, true).items().getFirst().id());
+        worker().processNext();
+        assertEquals("OCR text", service.details(second).extractText());
+        assertEquals(Invoice.Status.TO_REVIEW, service.details(second).status());
+        assertNull(service.details(second).issuer());
+        assertEquals("b.pdf", service.file(second).filename());
+    }
+
+    @Test
+    void onlyOneWorkerRunsAndInterruptedAiRestartsFromOcr() throws Exception {
+        long first = upload("a.pdf");
+        var started = new CountDownLatch(1);
+        when(extraction.extract(any())).thenAnswer(call -> call.getArgument(0, Document.class).filename());
+        when(autofill.suggest("a.pdf")).thenAnswer(call -> {
+            started.countDown();
+            new CountDownLatch(1).await(15, TimeUnit.SECONDS);
+            return Map.of();
+        }).thenReturn(Map.of("issuer", "Recovered"));
+        var running = new java.util.concurrent.FutureTask<Void>(() -> {
+            worker().processNext();
+            return null;
+        });
+        var thread = Thread.startVirtualThread(running);
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            upload("b.pdf");
+            upload("c.pdf");
+            worker().processNext();
+            assertRestricted(first);
+            verify(extraction, times(1)).extract(any());
+        } finally {
+            thread.interrupt();
+            running.get(5, TimeUnit.SECONDS);
+        }
+        assertEquals(Invoice.Status.PROCESSING, service.list(0, true).items().getLast().status());
+        worker().processNext();
+        assertEquals("Recovered", service.details(first).issuer());
+        verify(extraction, times(2)).extract(argThat(file -> file.filename().equals("a.pdf")));
+        worker().processNext();
+        assertEquals("c.pdf", service.list(0, true).items().getFirst().filename());
+        assertEquals(1, service.list(0, true).items().size());
     }
 
     private MockMultipartFile fields(String json) {
@@ -116,7 +244,7 @@ class InvoiceIntegrationTest {
 
     private void reject(String input) throws Exception {
         mvc.perform(multipart("/api/invoices").file(fields(input))).andExpect(status().isBadRequest());
-        assertTrue(service.list(0).items().isEmpty());
+        assertTrue(service.list(0, false).items().isEmpty());
     }
 
     @Test
@@ -133,7 +261,7 @@ class InvoiceIntegrationTest {
         for (int i = 0; i < 2; i++) {
             mvc.perform(multipart("/api/invoices").file(fields(VALID))).andExpect(status().isCreated());
         }
-        var items = service.list(0).items();
+        var items = service.list(0, false).items();
         assertEquals(2, items.size());
         assertTrue(items.getFirst().id() > items.getLast().id());
         assertEquals("IE00123A", service.details(items.getFirst().id()).taxId());
@@ -142,12 +270,14 @@ class InvoiceIntegrationTest {
     @Test
     void rejectsMissingOrMultipleFiles() throws Exception {
         var file = new MockMultipartFile("file", "x.pdf", "application/pdf", new byte[]{1});
-        mvc.perform(multipart("/api/invoices/upload").file(fields(VALID))).andExpect(status().isBadRequest());
+        mvc.perform(multipart("/api/invoices/upload")).andExpect(status().isBadRequest());
+        mvc.perform(multipart("/api/invoices/upload").file(file).file(file)).andExpect(status().isBadRequest());
+        mvc.perform(multipart("/api/invoices/upload").file(file)).andExpect(status().isUnsupportedMediaType());
         mvc.perform(multipart("/api/invoices").file(fields(VALID)).file(file).file(file))
                 .andExpect(status().isBadRequest());
         mvc.perform(multipart("/api/invoices").file(fields(VALID)).file(file))
                 .andExpect(status().isUnsupportedMediaType());
-        assertTrue(service.list(0).items().isEmpty());
+        assertTrue(service.list(0, false).items().isEmpty());
     }
 
     private InvoiceInput entry(String issuer, InvoiceInput.FileAction action, String text) {
@@ -164,9 +294,9 @@ class InvoiceIntegrationTest {
         }
         var file = new MockMultipartFile("file", "fatura.pdf", "application/pdf", buffer.toByteArray());
         var input = VALID.replaceFirst("}", ",\"extractText\":\"Texto\"}");
-        mvc.perform(multipart("/api/invoices/upload").file(fields(input)).file(file))
+        mvc.perform(multipart("/api/invoices").file(fields(input)).file(file))
                 .andExpect(status().isCreated());
-        long id = service.list(0).items().getFirst().id();
+        long id = service.list(0, false).items().getFirst().id();
         service.edit(id, entry("Novo", InvoiceInput.FileAction.KEEP, null), null);
         assertArrayEquals(buffer.toByteArray(), service.file(id).content());
         assertEquals("Novo", service.details(id).issuer());
@@ -176,7 +306,7 @@ class InvoiceIntegrationTest {
     @Test
     void uploadAllowsMissingTextAndReplacesAtomically() throws Exception {
         var file = new Document("original.pdf", "application/pdf", new byte[]{1, 2});
-        long id = service.create(entry("Loja", null, null), file, true);
+        long id = service.create(entry("Loja", null, null), file);
         var replacement = entry("Changed", InvoiceInput.FileAction.REPLACE, null);
         var bad = new Document(null, "application/pdf", new byte[]{3});
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
@@ -194,8 +324,8 @@ class InvoiceIntegrationTest {
     @Test
     void deletionRollsBackOnFailureAndPreservesSharedCategories() {
         var file = new Document("original.pdf", "application/pdf", new byte[]{1, 2});
-        long id = service.create(entry("Loja", null, "Text"), file, true);
-        long other = service.create(entry("Loja", null, null), null, false);
+        long id = service.create(entry("Loja", null, "Text"), file);
+        long other = service.create(entry("Loja", null, null), null);
         db.sql("create table deletion_guard(id bigint references invoice)").update();
         try {
             db.sql("insert into deletion_guard values (?)").param(id).update();

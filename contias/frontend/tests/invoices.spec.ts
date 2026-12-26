@@ -78,7 +78,10 @@ test('manual entry permits an attachment without text', async ({ page }) => {
   await page.locator('[type=file]').setInputFiles(png);
   await save(page, issuer);
   await page.getByText('Voltar às faturas').click();
-  await page.getByText(issuer).click();
+  const row = page.locator('.row').filter({ hasText: issuer });
+  await expect(row).toContainText('Guardada');
+  await expect(row.locator('.saved')).toContainText(/\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/);
+  await row.click();
   await page.reload();
   await expect(page.getByText('IE00123A')).toBeVisible();
   await confirmDeletion(page, issuer);
@@ -106,16 +109,16 @@ test('upload requires a file but allows missing text after OCR fails', async ({ 
   await dialog.getByText('Selecionar ficheiro').click();
   await (await chooser).setFiles({ ...png, name: 'fatura.txt' });
   await expect(dialog.getByRole('alert')).toBeVisible();
-  await page.locator('[type=file]').setInputFiles(png);
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText(png.name)).toBeVisible();
-  await fillInvoice(page, issuer);
-  await page.getByText('Remover ficheiro').click();
-  await page.getByLabel('Texto extraído').fill('   ');
+  const name = issuer + '.png';
+  await page.locator('[type=file]').setInputFiles({ ...png, name });
+  await page.getByRole('button', { name: 'OK' }).click();
+  const row = page.locator('.row').filter({ hasText: name });
+  await expect(row).toContainText('Por rever', { timeout: 15000 });
+  await row.click();
+  await page.getByText('Editar fatura').click();
+  await expect(page.getByLabel('Valor total')).toHaveValue('');
   await expect(page.getByText('Guardar fatura')).toBeDisabled();
-  await expect(page.getByText('Escolha um ficheiro.')).toBeVisible();
-  await page.locator('[type=file]').setInputFiles(png);
-  await expect(page.getByText(/Não foi possível extrair/)).toBeVisible();
+  await fillInvoice(page, issuer);
   await save(page, issuer);
   await page.getByText('Editar fatura').click();
   await page.route('**/api/invoices/*/extract', route => route.fulfill({ json: { text: 'Recuperado' } }));
@@ -146,80 +149,65 @@ async function invoiceScan(page: Page, format: string) {
   return { name: 'scan.' + format, mimeType, buffer: Buffer.from(bytes, 'base64') };
 }
 
-test('upload reads JPEG and PNG and only requests suggestions on the first upload', async ({ page }) => {
-  let requests = 0;
-  await page.route('**/api/invoices/autofill', route => {
-    requests++;
-    return route.fulfill({ json: {} });
+test('pending rows stay locked and refresh until ready for review', async ({ page }) => {
+  const waiting = { id: 2, filename: 'b.pdf', status: 'WAITING', categories: [] };
+  const processing = { id: 1, filename: 'a.pdf', status: 'PROCESSING', categories: [] };
+  let finished = false;
+  await page.route('**/api/invoices?*', route => {
+    const pending = new URL(route.request().url()).searchParams.get('pending') === 'true';
+    const review = { ...processing, status: 'TO_REVIEW', issuer: 'Loja' };
+    const items = finished ? [waiting] : [waiting, processing];
+    if (finished && !pending) items.push(review);
+    return route.fulfill({ json: { items, more: false } });
   });
-  await page.goto('/#/carregar');
-  await expect(page.getByText('Selecionar ficheiro')).toBeEnabled();
-  const text = page.getByLabel('Texto extraído');
-  for (const format of ['jpeg', 'png']) {
-    await page.locator('[type=file]').setInputFiles(await invoiceScan(page, format));
-    await expect(text).toHaveValue(/12345[\s\S]*67890/);
-    await expect(page.getByLabel('Nome do emitente')).toHaveValue('');
-    await text.clear();
-  }
-  expect(requests).toBe(1);
+  await page.goto('/');
+  await page.getByText('Pendentes', { exact: true }).click();
+  await expect(page.getByText('Em espera')).toBeVisible();
+  await expect(page.getByText('Em processamento')).toBeVisible();
+  await expect(page.locator('.row[href]')).toHaveCount(0);
+  await page.getByText('Carregar fatura').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByText('Cancelar').click();
+  await page.getByText('Pendentes', { exact: true }).click();
+  await expect(page.getByText('a.pdf')).toBeVisible();
+  finished = true;
+  await expect(page.getByText('a.pdf')).toHaveCount(0, { timeout: 8000 });
+  await page.getByText('Todas', { exact: true }).click();
+  await expect(page.locator('.row[href]')).toContainText('Por rever');
 });
 
-async function uploadWithText(page: Page, text: string) {
-  await page.route('**/api/invoices/extract', route => route.fulfill({ json: { text } }));
-  await page.goto('/#/carregar');
-  await expect(page.getByText('Selecionar ficheiro')).toBeEnabled();
-  await page.locator('[type=file]').setInputFiles(png);
-}
-
-test('blocks the form until suggestions arrive and allows corrections', async ({ page }) => {
-  const pending = Promise.withResolvers<void>();
-  const text = 'Loja 501234567 FT 123\nLuz 12,30 19/02/2026';
-  await page.route('**/api/invoices/autofill', async route => {
-    expect(route.request().postDataJSON()).toEqual({ text });
-    await pending.promise;
-    await route.fulfill({ json: {
-      issuer: 'Loja', taxId: '501234567', number: 'FT 123',
-      issueDate: '2026-02-19', total: '12.30', description: 'Luz'
-    } });
-  });
-  await uploadWithText(page, text);
+test('review opens with editable suggestions and requires a category', async ({ page }) => {
+  const text = 'Loja 501234567 FT 123';
+  await page.route('**/api/invoices/123', route => route.fulfill({ json: {
+    id: 123, status: 'TO_REVIEW', issuer: 'Loja', taxId: '501234567', number: 'FT 123',
+    issueDate: '2026-02-19', total: '12.30', description: 'Luz', extractText: text,
+    categories: [], file: { filename: 'fatura.pdf' }
+  } }));
+  await page.goto('/#/faturas/123/editar');
   const issuer = page.getByLabel('Nome do emitente');
   await expect(page.getByLabel('Texto extraído')).toHaveValue(text);
-  await expect(issuer).toBeDisabled();
-  await expect(page.getByText('Guardar fatura')).toBeDisabled();
-  pending.resolve();
   await expect(issuer).toHaveValue('Loja');
   await expect(page.getByLabel('Identificação fiscal')).toHaveValue('501234567');
   await expect(page.getByLabel('Número da fatura')).toHaveValue('FT 123');
   await expect(page.getByLabel('Data de emissão')).toHaveValue('2026-02-19');
   await expect(page.getByLabel('Valor total')).toHaveValue('12,30');
   await expect(page.getByLabel('Descrição')).toHaveValue('Luz');
-  await expect(page.locator('input:checked')).toHaveCount(0);
   await expect(page.getByText('Guardar fatura')).toBeDisabled();
-  await expect(page.getByRole('alert')).toHaveCount(0);
   await issuer.fill('Loja Lda');
+  await page.getByRole('searchbox').fill('agua');
+  await page.getByLabel('6243 · Água').check();
+  await expect(page.getByText('Guardar fatura')).toBeEnabled();
 });
 
-test('keeps OCR and the file available for manual entry on AI failure', async ({ page }) => {
-  await page.route('**/api/invoices/autofill', route => route.fulfill({ status: 503 }));
-  await uploadWithText(page, 'Invoice 123');
-  await expect(page.getByRole('alert')).toContainText('Preencha os campos manualmente');
-  await expect(page.getByLabel('Texto extraído')).toHaveValue('Invoice 123');
-  await expect(page.getByText(png.name)).toBeVisible();
-  await page.getByLabel('Nome do emitente').fill('Loja');
-  await expect(page.getByText('Guardar fatura')).toBeDisabled();
-});
-
-test('skips autofill on blank OCR', async ({ page }) => {
-  let called = false;
-  await page.route('**/api/invoices/autofill', route => {
-    called = true;
-    return route.abort();
-  });
-  await uploadWithText(page, '   ');
-  await expect(page.getByRole('alert')).toContainText('Não foi possível extrair');
-  await expect(page.getByLabel('Nome do emitente')).toBeEnabled();
-  expect(called).toBe(false);
+test('manual attachment extraction reads JPEG and PNG', async ({ page }) => {
+  await page.goto('/#/registar');
+  const text = page.getByLabel('Texto extraído');
+  await expect(text).toBeVisible();
+  for (const format of ['jpeg', 'png']) {
+    await page.locator('[type=file]').setInputFiles(await invoiceScan(page, format));
+    await expect(text).toHaveValue(/12345[\s\S]*67890/);
+    await text.clear();
+  }
 });
 
 test('recognizes images and retries the saved attachment without overwriting corrections', async ({ page }) => {

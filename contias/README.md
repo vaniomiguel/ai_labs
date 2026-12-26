@@ -48,21 +48,26 @@ O PDFBox lê o texto dos PDF no processo Java. Para imagens e páginas digitaliz
 - No perfil `local` (`OCR_EXECUTION_MODE=docker`), o backend chama `docker compose exec -T` no serviço `tesseract`. O terminal ou IDE precisa de acesso ao Docker. Se iniciar o backend fora de `ai_labs/`, `contias/` ou `contias/backend/`, defina `OCR_COMPOSE_FILE` com o caminho absoluto para `compose.local.yaml`.
 - Nos restantes perfis (`OCR_EXECUTION_MODE=native`), o backend executa o Tesseract incluído na própria imagem da aplicação. Não precisa de acesso ao Docker nem de outro serviço.
 
-O formulário envia o ficheiro para extração assim que o seleciona. Em **Carregar fatura**, o formulário aguarda a extração inicial e o preenchimento automático. Nas restantes extrações, pode editar os outros campos enquanto aguarda. **Guardar fatura** fica indisponível durante a extração. Só ao guardar é que a aplicação regista o ficheiro e o texto revisto.
+Em **Carregar fatura**, a aplicação guarda o ficheiro e a fatura na mesma transação e confirma a receção. Pode sair do ecrã ou carregar mais ficheiros. O filtro **Pendentes** mostra as faturas **Em espera** e **Em processamento**. Enquanto estiverem nesses estados, não pode abrir, alterar, descarregar ou eliminar as faturas.
+
+A fila fica no PostgreSQL. O backend processa uma fatura de cada vez por ordem de chegada. Após uma interrupção, recomeça a extração da fatura em curso antes de passar à seguinte. A lista atualiza-se a cada três segundos enquanto houver faturas pendentes visíveis.
+
+No registo manual e na edição, selecionar um ficheiro inicia a extração de texto no formulário. Pode editar os outros campos durante a extração. Só ao guardar é que a aplicação regista essas alterações.
 
 Use **Extrair texto** para repetir a operação, inclusive ao editar uma fatura com ficheiro. Se já existir texto, confirme a substituição ou cancele para manter o conteúdo atual. Reveja o resultado, sobretudo em páginas com texto e imagens. O reconhecimento pode falhar ou interpretar mal os valores.
 
-O backend processa até dois documentos em simultâneo e limita cada pedido de extração a 90 segundos. Se a extração falhar ou não encontrar texto, o formulário avisa e mantém o texto existente. Pode guardar sem texto e voltar a tentar mais tarde.
+Cada extração de texto tem um limite de 90 segundos. Na extração manual, se não houver texto ou a operação falhar, o formulário avisa e mantém o texto existente. Pode guardar sem texto e voltar a tentar mais tarde.
 
 ## Preenchimento automático
 
 Para usar o preenchimento automático, inicie o Ollama e execute `ollama pull qwen3.5:9b` no servidor do modelo. O Spring AI liga-se ao Ollama em `http://localhost:11434` no perfil local e em `http://host.docker.internal:11434` no Compose de desenvolvimento. Para usar outro endereço acessível ao backend, defina `SPRING_AI_OLLAMA_BASE_URL`.
 
-Ao carregar a primeira versão do ficheiro em **Carregar fatura**, a aplicação envia o texto extraído ao modelo com os nomes dos seis campos. Sem texto, não há pedido ao modelo. Se a análise falhar, um aviso indica que pode preencher os campos manualmente. O ficheiro e o texto ficam disponíveis no formulário. Substituir o ficheiro ou repetir a extração não volta a chamar o modelo.
+Ao carregar a primeira versão do ficheiro em **Carregar fatura**, a aplicação envia o texto extraído ao modelo com os nomes dos seis campos. Sem texto, não há pedido ao modelo. Se a extração ou a análise falhar, a fatura passa na mesma a **Por rever**, com os dados disponíveis. A aplicação aguarda até cinco minutos pela resposta do modelo. O ficheiro e o texto ficam disponíveis no formulário. Substituir o ficheiro ou repetir a extração não volta a chamar o modelo.
 
 ## Registar faturas
 
 - **Registar fatura** permite guardar com ou sem ficheiro e com ou sem texto extraído.
+- Ao guardar uma fatura válida, o estado passa a **Guardada**. A coluna **Última gravação** regista a data e a hora de cada gravação, incluindo edições posteriores.
 - **Carregar fatura** exige um ficheiro. Reveja o emitente, a identificação fiscal, o número, a data de emissão, o total e a descrição sugeridos. Complete os dados em falta e escolha as categorias manualmente.
 - Use um PDF, JPEG, PNG ou WebP por fatura. Um PDF pode conter várias páginas da mesma fatura. O limite predefinido é 20 MB. Para o alterar, defina `MAX_FILE_MB` e ajuste `MAX_REQUEST_MB` (24 por omissão) para incluir também os campos e a codificação multipart. Em dev, passe as duas variáveis ao serviço `app`.
 - Selecione uma ou mais categorias do [Código de Contas SNC](https://diariodarepublica.pt/dr/detalhe/portaria/218-2015-69861874). Escolher uma subcategoria substitui a categoria superior. O valor total não é repartido pelas categorias.

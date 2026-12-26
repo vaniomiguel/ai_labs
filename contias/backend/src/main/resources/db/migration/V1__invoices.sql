@@ -6,15 +6,23 @@ create table category (
 
 create table invoice (
     id bigint generated always as identity primary key,
-    issue_date date not null,
-    total numeric(19,2) not null check (total > 0),
-    issuer text not null,
+    issue_date date,
+    total numeric(19,2) check (total > 0),
+    issuer text,
     tax_id text,
     number text,
-    description text not null,
+    description text,
     extract_text text,
-    created_at timestamptz not null default now()
+    status text not null check (status in ('WAITING', 'PROCESSING', 'TO_REVIEW', 'SAVED')),
+    last_saved_at timestamptz,
+    created_at timestamptz not null default now(),
+    check ((status = 'SAVED') = (last_saved_at is not null)),
+    check (status <> 'SAVED' or (issue_date is not null and total is not null
+        and issuer is not null and description is not null))
 );
+
+create unique index single_processing_invoice on invoice (status) where status = 'PROCESSING';
+create index invoice_queue on invoice (status, created_at, id) where status in ('WAITING', 'PROCESSING');
 
 create table invoice_category (
     invoice_id bigint references invoice on delete cascade,

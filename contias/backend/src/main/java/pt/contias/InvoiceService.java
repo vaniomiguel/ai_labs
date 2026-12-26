@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import static pt.contias.InvoiceInput.FileAction.*;
 import static pt.contias.InvoiceQueries.*;
 
+class PendingInvoice extends RuntimeException {}
 class MissingInvoice extends RuntimeException {}
 class InvalidInvoice extends RuntimeException {
     InvalidInvoice(String field) {
@@ -30,9 +31,9 @@ class InvoiceService {
         this.queries = queries;
     }
 
-    Page list(int page) {
+    Page list(int page, boolean pending) {
         if (page < 0) throw new InvalidInvoice("page");
-        return queries.list(page);
+        return queries.list(page, pending);
     }
 
     List<Category> categories(String query) {
@@ -52,17 +53,28 @@ class InvoiceService {
     }
 
     Details details(long id) {
-        return queries.details(invoices.findById(id).orElseThrow(MissingInvoice::new));
+        return queries.details(accessible(id));
+    }
+
+    private Invoice accessible(long id) {
+        return invoices.findById(id).orElseThrow(MissingInvoice::new).accessible();
     }
 
     Document file(long id) {
-        return queries.file(id);
+        return queries.file(accessible(id).id);
     }
 
     @Transactional
-    long create(InvoiceInput input, Document file, boolean upload) {
+    long enqueue(Document file) {
+        if (file == null) throw new InvalidInvoice("file");
+        var invoice = invoices.save(new Invoice());
+        queries.replaceFile(invoice.id, file);
+        return invoice.id;
+    }
+
+    @Transactional
+    long create(InvoiceInput input, Document file) {
         if (input.fileAction() != null) throw new InvalidInvoice("fileAction");
-        if (upload && file == null) throw new InvalidInvoice("file");
         checkCategories(input.categories());
         var invoice = new Invoice();
         invoice.update(input);
@@ -97,7 +109,7 @@ class InvoiceService {
     }
 
     private Invoice locked(long id) {
-        return invoices.findForUpdateById(id).orElseThrow(MissingInvoice::new);
+        return invoices.findForUpdateById(id).orElseThrow(MissingInvoice::new).accessible();
     }
 
     @Transactional

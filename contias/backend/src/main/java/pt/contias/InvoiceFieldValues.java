@@ -14,6 +14,7 @@ final class InvoiceFieldValues {
             DateTimeFormatter.ofPattern("d-M-uuuu").withResolverStyle(ResolverStyle.STRICT));
 
     static String normalize(String field, String value) {
+        if (value.indexOf('\0') >= 0) return "";
         return switch (field) {
             case "issueDate" -> date(value);
             case "total" -> total(value);
@@ -25,7 +26,8 @@ final class InvoiceFieldValues {
     private static String date(String value) {
         for (var format : DATES) {
             try {
-                return LocalDate.parse(value, format).toString();
+                var date = LocalDate.parse(value, format);
+                return date.getYear() > 0 && date.getYear() <= 9999 ? date.toString() : "";
             } catch (DateTimeParseException ignored) {
                 // Try the next invoice date format.
             }

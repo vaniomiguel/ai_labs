@@ -31,7 +31,7 @@ test('round trip and replace original images without conversion', async ({ reque
     return Buffer.from(data, 'base64');
   };
   const original = await image('webp');
-  const response = await request.post(invoices + '/upload', { multipart: parts(original, 'webp') });
+  const response = await request.post(invoices, { multipart: parts(original, 'webp') });
   expect(response.status()).toBe(201);
   const url = invoices + '/' + (await response.json()).id;
   try {
@@ -52,7 +52,7 @@ test('accept the configured limit and reject one byte over', async ({ request })
   const bytes = Buffer.alloc(limit + 1);
   Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64').copy(bytes);
   const max = bytes.subarray(0, limit);
-  const response = await request.post(invoices + '/upload', { multipart: parts(max, 'png') });
+  const response = await request.post(invoices, { multipart: parts(max, 'png') });
   expect(response.status()).toBe(201);
   const url = invoices + '/' + (await response.json()).id;
   try {

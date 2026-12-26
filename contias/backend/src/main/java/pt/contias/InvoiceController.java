@@ -56,8 +56,9 @@ class InvoiceController {
     }
 
     @GetMapping("/invoices")
-    Page list(@RequestParam(defaultValue = "0") int page) {
-        return service.list(page);
+    Page list(@RequestParam(defaultValue = "0") int page,
+              @RequestParam(defaultValue = "false") boolean pending) {
+        return service.list(page, pending);
     }
 
     @GetMapping("/invoices/{id}")
@@ -68,13 +69,14 @@ class InvoiceController {
     @PostMapping("/invoices")
     @ResponseStatus(HttpStatus.CREATED)
     Created manual(@Valid @RequestPart InvoiceInput invoice, MultipartHttpServletRequest request) throws IOException {
-        return new Created(service.create(invoice, document(request), false));
+        return new Created(service.create(invoice, document(request)));
     }
 
     @PostMapping("/invoices/upload")
     @ResponseStatus(HttpStatus.CREATED)
-    Created upload(@Valid @RequestPart InvoiceInput invoice, MultipartHttpServletRequest request) throws IOException {
-        return new Created(service.create(invoice, document(request), true));
+    Created upload(MultipartHttpServletRequest request) throws IOException {
+        if (request.getMultiFileMap().containsKey("invoice")) throw new InvalidInvoice("invoice");
+        return new Created(service.enqueue(document(request)));
     }
 
     @PutMapping("/invoices/{id}")

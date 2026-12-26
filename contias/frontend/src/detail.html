@@ -9,15 +9,16 @@
     </div>
   </div>
   <article class="panel">
-    <div class="top"><h2>{{ i.issuer }}</h2><h2>{{ money(i.total) }}</h2></div>
+    <div class="top"><h2>{{ i.issuer || i.file?.filename || '—' }}</h2><h2>{{ money(i.total) }}</h2></div>
     <dl class="grid">
+      <div class="full"><dt>{{ t.state }}</dt><dd>{{ t.status[i.status] }}</dd></div>
       <div><dt>{{ t.fields.issueDate }}</dt><dd>{{ date(i.issueDate) }}</dd></div>
       <div><dt>{{ t.fields.number }}</dt><dd>{{ i.number || '—' }}</dd></div>
       <div><dt>{{ t.fields.taxId }}</dt><dd>{{ i.taxId || '—' }}</dd></div>
       <div class="full"><dt>{{ t.fields.categories }}</dt><dd class="chips">
         @for (code of i.categories; track code) { <span>{{ code }} · {{ labels.get(code) }}</span> }
       </dd></div>
-      <div class="full"><dt>{{ t.fields.description }}</dt><dd>{{ i.description }}</dd></div>
+      <div class="full"><dt>{{ t.fields.description }}</dt><dd>{{ i.description || '—' }}</dd></div>
       <div class="full"><dt>{{ t.fields.file }}</dt><dd>
         @if (i.file) {
           <a class="back" [href]="'/api/invoices/' + i.id + '/file'" download>{{ t.download }} · {{ i.file.filename }}</a>
@@ -28,7 +29,7 @@
   </article>
   <dialog #confirmation aria-labelledby="delete-title">
     <h2 id="delete-title">{{ t.confirm }}</h2>
-    <p>{{ i.issuer }} · {{ money(i.total) }}</p>
+    <p>{{ i.issuer || i.file?.filename || '—' }} · {{ money(i.total) }}</p>
     <p>{{ t.warning }}</p>
     <div class="actions">
       <button autofocus (click)="confirmation.close()">{{ t.cancel }}</button>

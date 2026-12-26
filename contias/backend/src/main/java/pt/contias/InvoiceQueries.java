@@ -1,5 +1,8 @@
 package pt.contias;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
@@ -17,36 +20,47 @@ class InvoiceQueries {
 
     record Category(String code, String label, String parent) {}
     record Summary(long id, LocalDate issueDate, String total, String issuer, String number,
-                   List<String> categories, boolean attached) {}
+                   List<String> categories, String filename, Invoice.Status status, Instant lastSavedAt) {
+        public boolean isAttached() { return filename != null; }
+    }
     record Page(List<Summary> items, boolean more) {}
     record FileInfo(String filename, String mediaType, int sizeBytes) {}
     record Details(long id, LocalDate issueDate, String total, String issuer, String taxId,
-                   String number, String description, Set<String> categories, String extractText, FileInfo file) {}
+                   String number, String description, Set<String> categories, String extractText, FileInfo file,
+                   Invoice.Status status, Instant lastSavedAt) {}
 
     List<Category> categories() {
         return db.sql("select code, label, parent from category order by code").query(Category.class).list();
     }
 
-    Page list(int page) {
+    Page list(int page, boolean pending) {
         var items = db.sql("""
-                select i.id, issue_date, total, issuer, number, a.invoice_id is not null as attached,
+                select i.id, issue_date, total, issuer, number, a.filename, i.status, i.last_saved_at,
                        array(select code from invoice_category where invoice_id = i.id order by code) as codes
                 from invoice i left join attachment a on a.invoice_id = i.id
+                where not ? or i.status in ('WAITING', 'PROCESSING')
                 order by created_at desc, i.id desc limit ? offset ?
-                """).params(PAGE_SIZE + 1, (long) page * PAGE_SIZE)
-                .query((rs, row) -> new Summary(rs.getLong("id"), rs.getObject("issue_date", LocalDate.class),
-                        rs.getString("total"), rs.getString("issuer"), rs.getString("number"),
-                        List.of((String[]) rs.getArray("codes").getArray()), rs.getBoolean("attached")))
-                .list();
+                """).params(pending, PAGE_SIZE + 1, (long) page * PAGE_SIZE)
+                .query(this::summary).list();
         return new Page(items.stream().limit(PAGE_SIZE).toList(), items.size() > PAGE_SIZE);
+    }
+
+    private Summary summary(ResultSet rs, int row) throws SQLException {
+        var saved = rs.getTimestamp("last_saved_at");
+        var categories = List.of((String[]) rs.getArray("codes").getArray());
+        return new Summary(rs.getLong("id"), rs.getObject("issue_date", LocalDate.class),
+                rs.getString("total"), rs.getString("issuer"), rs.getString("number"),
+                categories, rs.getString("filename"), Invoice.Status.valueOf(rs.getString("status")),
+                saved == null ? null : saved.toInstant());
     }
 
     Details details(Invoice invoice) {
         var file = db.sql("select filename, media_type, size_bytes from attachment where invoice_id = ?")
                 .param(invoice.id).query(FileInfo.class).optional().orElse(null);
-        return new Details(invoice.id, invoice.issueDate, invoice.total.toPlainString(), invoice.issuer,
+        String total = invoice.total == null ? null : invoice.total.toPlainString();
+        return new Details(invoice.id, invoice.issueDate, total, invoice.issuer,
                 invoice.taxId, invoice.number, invoice.description, Set.copyOf(invoice.categories),
-                invoice.extractText, file);
+                invoice.extractText, file, invoice.status, invoice.lastSavedAt);
     }
 
     Document file(long id) {

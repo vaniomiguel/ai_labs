@@ -1,29 +1,33 @@
 <a routerLink="/" class="back">← {{ t.back }}</a>
 <div class="top"><h1>{{ t[mode] }}</h1><small>{{ t.required }}</small></div>
 <input #picker hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.webp" (change)="choose(picker)">
-@if (selectingInvoice) {
+@if (upload) {
   <dialog #uploadDialog aria-labelledby="upload-title" (cancel)="cancelUpload()">
-    <h2 id="upload-title">{{ t.fields.file }}</h2>
-    @if (ready()) {
-      <p>{{ t.formats }} {{ limit / 1048576 }} MB. {{ t.one }}</p>
-    } @else if (error()) {
-      <p role="alert">{{ error() }}</p>
+    @if (uploaded()) {
+      <h2 id="upload-title">{{ t.uploaded }}</h2>
+      <p role="status">{{ t.queued }}</p>
+      <div class="actions">
+        <button type="button" class="primary" autofocus (click)="cancelUpload()">OK</button>
+      </div>
     } @else {
-      <p role="status">{{ t.loading }}</p>
+      <h2 id="upload-title">{{ t.fields.file }}</h2>
+      @if (busy() || (!ready() && !error())) {
+        <p role="status">{{ t.loading }}</p>
+      } @else if (ready()) {
+        <p>{{ t.formats }} {{ limit / 1048576 }} MB. {{ t.one }}</p>
+      }
+      @if (fileError || error()) { <p role="alert">{{ fileError || error() }}</p> }
+      <div class="actions">
+        <button type="button" (click)="cancelUpload()">{{ t.cancel }}</button>
+        <button type="button" class="primary" autofocus [disabled]="!ready() || busy()" (click)="picker.click()">
+          {{ t.choose }}
+        </button>
+      </div>
     }
-    @if (fileError) { <p role="alert">{{ fileError }}</p> }
-    <div class="actions">
-      <button type="button" (click)="cancelUpload()">{{ t.cancel }}</button>
-      <button type="button" class="primary" autofocus [disabled]="!ready()" (click)="picker.click()">
-        {{ t.choose }}
-      </button>
-    </div>
   </dialog>
 } @else if (ready()) {
   <form [formGroup]="form" (ngSubmit)="save()">
-    @if (autofilling()) { <p role="status">{{ t.autofilling }}</p> }
-    @if (autofillWarning()) { <p role="alert">{{ t.autofillWarning }}</p> }
-    <fieldset [disabled]="busy() || autofilling()">
+    <fieldset [disabled]="busy()">
       <section class="panel">
         <h2>{{ t.invoice }}</h2>
         <div class="grid">
@@ -94,19 +98,19 @@
       <section class="panel">
         <h2>{{ t.document }}</h2>
         <p>{{ t.formats }} {{ limit / 1048576 }} MB. {{ t.one }}</p>
-        <strong>{{ t.fields.file }} {{ upload ? '*' : '' }}</strong>
+        <strong>{{ t.fields.file }}</strong>
         <div class="actions file">
-          <button type="button" [attr.aria-invalid]="!!attachmentError" (click)="picker.click()">{{ t.choose }}</button>
+          <button type="button" [attr.aria-invalid]="!!fileError" (click)="picker.click()">{{ t.choose }}</button>
           <span>{{ file?.name || (!remove && original) || t.none }}</span>
           @if (file || original || fileError) {
             <button type="button" (click)="clearFile()">{{ fileError ? t.cancel : remove ? t.undo : t.remove }}</button>
           }
         </div>
-        @if (attachmentError) { <small role="alert">{{ attachmentError }}</small> }
+        @if (fileError) { <small role="alert">{{ fileError }}</small> }
         @if (canExtract) {
           <div class="actions">
             <button type="button" [disabled]="extracting()" (click)="extract()">{{ t.extract }}</button>
-            @if (extracting() && !autofilling()) { <span role="status">{{ t.extracting }}</span> }
+            @if (extracting()) { <span role="status">{{ t.extracting }}</span> }
           </div>
         }
         @if (extractionWarning()) { <p role="alert">{{ t.extractionWarning }}</p> }

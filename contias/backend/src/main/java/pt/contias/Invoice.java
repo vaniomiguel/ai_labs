@@ -2,6 +2,7 @@ package pt.contias;
 
 import jakarta.persistence.*;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.Set;
@@ -10,6 +11,10 @@ import java.util.Set;
 class Invoice {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     Long id;
+    enum Status { WAITING, PROCESSING, TO_REVIEW, SAVED }
+    @Enumerated(EnumType.STRING)
+    Status status = Status.WAITING;
+    Instant lastSavedAt;
     LocalDate issueDate;
     @Column(precision = 19, scale = 2)
     BigDecimal total;
@@ -24,7 +29,14 @@ class Invoice {
     @Column(name = "code")
     Set<String> categories = new HashSet<>();
 
+    Invoice accessible() {
+        if (status == Status.WAITING || status == Status.PROCESSING) throw new PendingInvoice();
+        return this;
+    }
+
     void update(InvoiceInput input) {
+        status = Status.SAVED;
+        lastSavedAt = Instant.now();
         issueDate = input.issueDate();
         total = new BigDecimal(input.total());
         issuer = input.issuer().strip();
