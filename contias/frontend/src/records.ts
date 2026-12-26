@@ -2,7 +2,7 @@ import { DatePipe } from '@angular/common';
 import { Component, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { combineLatest, EMPTY, expand, forkJoin, startWith, Subject, switchMap, tap, timer } from 'rxjs';
+import { combineLatest, EMPTY, expand, forkJoin, switchMap, tap, timer } from 'rxjs';
 import { Api, dateLabel, isPending, money, problem, type Page, type Details } from './api';
 import { copy } from './pt-PT';
 
@@ -38,7 +38,7 @@ export class Retry {
 }
 
 @Component({
-  imports: [RouterLink, DatePipe, Retry],
+  imports: [RouterLink, DatePipe],
   templateUrl: './book.html'
 })
 export class Book {
@@ -48,16 +48,14 @@ export class Book {
   readonly data = signal<Page | null>(null);
   readonly page = signal(0);
   readonly pending = signal(false);
-  readonly refresh = new Subject<void>();
   readonly isPending = isPending;
   readonly labels = new Map<string, string>();
   readonly money = money;
   readonly date = dateLabel;
 
   constructor() {
-    const routeParams = inject(ActivatedRoute).queryParamMap;
-    const pages = combineLatest([routeParams, this.refresh.pipe(startWith(undefined))]).pipe(
-      tap(([params]) => {
+    const pages = inject(ActivatedRoute).queryParamMap.pipe(
+      tap(params => {
         this.page.set(Math.max(0, Number(params.get('p')) || 0));
         this.pending.set(params.get('pending') === 'true');
         this.data.set(null);

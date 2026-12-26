@@ -115,7 +115,7 @@ test('upload requires a file but allows missing text after OCR fails', async ({ 
   const row = page.locator('.row').filter({ hasText: name });
   await expect(row).toContainText('Por rever', { timeout: 15000 });
   await page.getByText('Pendentes', { exact: true }).click();
-  await expect(page.getByRole('group', { name }).getByText(/Falha na extração/)).toBeVisible();
+  await expect(row.getByText(/Falha na extração/)).toBeVisible();
   await row.click();
   await page.getByRole('button', { name: 'Tentar novamente' }).click();
   await expect(row).toContainText('Por rever', { timeout: 15000 });
@@ -155,9 +155,10 @@ async function invoiceScan(page: Page, format: string) {
   return { name: 'scan.' + format, mimeType, buffer: Buffer.from(bytes, 'base64') };
 }
 
-test('retry from the list refreshes a failed AI invoice without losing the filter', async ({ page }) => {
+test('AI warnings open details and only details offer retry', async ({ page }) => {
   const invoice = { id: 8, filename: 'AI.pdf', status: 'TO_REVIEW', processingError: 'AI', categories: [] };
   let queued = false;
+  await page.route('**/api/invoices/8', route => route.fulfill({ json: invoice }));
   await page.route('**/api/invoices?*', route => {
     const items = queued ? [{ ...invoice, status: 'WAITING' }] : [invoice];
     return route.fulfill({ json: { items, more: false } });
@@ -167,9 +168,17 @@ test('retry from the list refreshes a failed AI invoice without losing the filte
     queued = true;
     return route.fulfill({ status: 202 });
   });
-  await page.goto('/#/?pending=true');
-  await expect(page.getByText('Falha no preenchimento por IA')).toBeVisible();
-  await page.getByRole('button', { name: 'Tentar novamente' }).click();
+  const warning = page.getByText('Falha no preenchimento por IA');
+  const retry = page.getByRole('button', { name: 'Tentar novamente' });
+  await page.goto('/');
+  await expect(warning).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await page.getByText('Pendentes', { exact: true }).click();
+  await expect(warning).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await warning.click();
+  await expect(page.getByRole('heading', { name: 'Detalhes da fatura' })).toBeVisible();
+  await retry.click();
   await expect(page.getByText('Em espera')).toBeVisible();
   await expect(page.getByText('Pendentes', { exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('.row[href]')).toHaveCount(0);

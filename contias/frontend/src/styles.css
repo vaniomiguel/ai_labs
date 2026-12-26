@@ -83,6 +83,7 @@ main .back { margin-block-end: 19px; }
   background: var(--danger-soft);
   font-size: 14px;
 }
+.row .processing-warning { grid-column: 1 / -1; padding: 6px 12px; }
 .processing-warning + .panel { margin-block-start: 16px; }
 .row {
   display: grid;

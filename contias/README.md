@@ -54,7 +54,7 @@ A fila fica no PostgreSQL. O backend processa uma fatura de cada vez por ordem d
 
 Se a extração de texto, o preenchimento por IA ou outra etapa falhar, a fatura fica **Por rever**, com um aviso em **Todas** e **Pendentes**. Pode abrir a fatura e preenchê-la manualmente. Ao guardar, o aviso desaparece e a fatura sai de **Pendentes**.
 
-Escolha **Tentar novamente** na lista ou nos detalhes para voltar a colocar a fatura na fila. Se já houver texto, a aplicação reutiliza-o. Caso contrário, repete a extração antes de chamar a IA. A nova tentativa só preenche campos vazios. Se tiver êxito, a fatura sai de **Pendentes** e continua **Por rever** em **Todas**.
+Escolha **Tentar novamente** nos detalhes da fatura para voltar a colocar a fatura na fila. Se já houver texto, a aplicação reutiliza-o. Caso contrário, repete a extração antes de chamar a IA. A nova tentativa só preenche campos vazios. Se tiver êxito, a fatura sai de **Pendentes** e continua **Por rever** em **Todas**.
 
 No registo manual e na edição, selecionar um ficheiro inicia a extração de texto no formulário. Pode editar os outros campos durante a extração. Só ao guardar é que a aplicação regista essas alterações.
 
