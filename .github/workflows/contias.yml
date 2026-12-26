@@ -1,10 +1,6 @@
 name: Contias
 
 on:
-  push:
-    paths: ["AGENTS.md", "contias/**", ".github/workflows/contias.yml"]
-  pull_request:
-    paths: ["AGENTS.md", "contias/**", ".github/workflows/contias.yml"]
   workflow_dispatch:
 
 permissions:
