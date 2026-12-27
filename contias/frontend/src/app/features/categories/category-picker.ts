@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, input, signal, type OnChanges } from '@angular/core';
+import { Component, computed, DestroyRef, inject, input, signal, type OnChanges, type SimpleChanges } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { catchError, map, of, switchMap, timer } from 'rxjs';
@@ -17,6 +17,8 @@ export class CategoryPicker implements OnChanges {
   private readonly destroy = inject(DestroyRef);
   readonly t = copy;
   readonly selection = input.required<FormControl<string[]>>();
+  readonly suggestions = input<Record<string, string>>({});
+  readonly options = computed(() => Object.entries(this.suggestions()));
   readonly categoryQuery = new FormControl('', { nonNullable: true });
   readonly categoryStatus = signal<'all' | 'loading' | 'matches' | 'error'>('all');
   readonly catalog = input.required<Category[]>();
@@ -28,7 +30,8 @@ export class CategoryPicker implements OnChanges {
     this.watchCategorySearch();
   }
 
-  ngOnChanges() {
+  ngOnChanges(changes: SimpleChanges) {
+    if (!changes['catalog']) return;
     this.labels = new Map(this.catalog().map(item => [item.code, item.label]));
     this.categoryQuery.reset();
   }

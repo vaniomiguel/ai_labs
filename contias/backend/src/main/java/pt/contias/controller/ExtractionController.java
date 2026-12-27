@@ -4,10 +4,12 @@ import java.io.IOException;
 import java.util.Map;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
+import pt.contias.domain.AutofillResult;
 import pt.contias.exception.InvalidInvoice;
 import pt.contias.logging.InvoiceFlowLog;
 import pt.contias.service.InvoiceService;
 import pt.contias.service.autofill.InvoiceAutofill;
+import pt.contias.service.autofill.TimedAutofill;
 import pt.contias.service.extraction.InvoiceExtraction;
 import static pt.contias.controller.InvoiceDocuments.document;
 
@@ -32,6 +34,15 @@ class ExtractionController {
     @PostMapping("/invoices/autofill")
     Map<String, String> autofill(@RequestBody Extracted extracted) {
         return flow.request().ai(extracted.text(), autofill::suggest);
+    }
+
+    record Suggestions(Map<String, String> matches, Map<String, String> alternatives) {}
+
+    @PostMapping("/invoices/category-suggestions")
+    Suggestions categories(@RequestBody Extracted extracted) {
+        var result = flow.request().ai(extracted.text(),
+                input -> TimedAutofill.run(() -> autofill.categoriesOnly(input)), AutofillResult.EMPTY);
+        return new Suggestions(result.matches(), result.alternatives());
     }
 
     @PostMapping("/invoices/extract")

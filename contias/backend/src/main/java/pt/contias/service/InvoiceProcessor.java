@@ -1,18 +1,17 @@
 package pt.contias.service;
 
-import java.util.Map;
-import java.util.concurrent.*;
 import org.springframework.stereotype.Service;
+import pt.contias.domain.AutofillResult;
 import pt.contias.entity.Invoice;
 import pt.contias.exception.ExtractionFailed;
 import pt.contias.logging.InvoiceFlowLog;
 import pt.contias.repository.InvoiceJob;
 import pt.contias.service.autofill.InvoiceAutofill;
+import pt.contias.service.autofill.TimedAutofill;
 import pt.contias.service.extraction.InvoiceExtraction;
 
 @Service
 public class InvoiceProcessor {
-    private static final int AI_TIMEOUT_MINUTES = 5;
     private final InvoiceExtraction extraction;
     private final InvoiceAutofill autofill;
     private final InvoiceFlowLog flow;
@@ -39,13 +38,13 @@ public class InvoiceProcessor {
     private void prepareReview(InvoiceJob job, InvoiceFlowLog.Trace trace) {
         String text = job.text();
         Invoice.ProcessingError error = null;
-        Map<String, String> fields = Map.of();
+        AutofillResult result = AutofillResult.EMPTY;
         try {
             if (text == null || text.isBlank()) {
                 var file = job.file();
                 text = extraction.extract(file, trace).replace("\0", "");
             }
-            fields = trace.ai(text, this::suggest);
+            result = trace.ai(text, input -> TimedAutofill.run(() -> autofill.review(input)), AutofillResult.EMPTY);
         } catch (ExtractionFailed failure) {
             boolean noText = text == null || text.isBlank();
             error = noText ? Invoice.ProcessingError.OCR : Invoice.ProcessingError.AI;
@@ -55,22 +54,7 @@ public class InvoiceProcessor {
             trace.event("PROCESSING_INTERRUPTED status=PROCESSING");
             return;
         }
-        int updated = job.saveReview(text, fields, error);
+        int updated = job.saveReview(text, result, error);
         trace.event(updated == 1 ? "TO_REVIEW status=TO_REVIEW" : "REVIEW_SKIPPED reason=STATUS_CHANGED");
-    }
-
-    private Map<String, String> suggest(String text) {
-        var task = new FutureTask<>(() -> autofill.suggest(text));
-        Thread.startVirtualThread(task);
-        try {
-            return task.get(AI_TIMEOUT_MINUTES, TimeUnit.MINUTES);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new ExtractionFailed(ex);
-        } catch (ExecutionException | TimeoutException ex) {
-            throw new ExtractionFailed(ex);
-        } finally {
-            task.cancel(true);
-        }
     }
 }

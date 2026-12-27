@@ -100,6 +100,8 @@ fieldset > app-category-picker { display: block; margin-block: 18px; }
 .empty { padding: 70px 20px 96px; text-align: center; }
 .empty svg { margin-block-end: 16px; }
 .empty p { font-size: 15px; }
+.category-suggestion { margin-block: 10px; gap: 8px; overflow-wrap: anywhere; }
+.category-suggestion button { color: var(--green); }
 .chips { gap: 6px; }
 .chips span, .chips button {
   padding: 5px 10px;

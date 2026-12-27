@@ -53,7 +53,8 @@ public class InvoiceQueries {
         String total = invoice.total() == null ? null : invoice.total().toPlainString();
         return new Details(invoice.id(), invoice.issueDate(), total, invoice.issuer(),
                 invoice.taxId(), invoice.number(), invoice.description(), invoice.categories(),
-                invoice.extractText(), file, invoice.status(), invoice.lastSavedAt(), invoice.processingError());
+                invoice.extractText(), file, invoice.status(), invoice.lastSavedAt(), invoice.processingError(),
+                invoice.suggestions());
     }
 
     public Document file(long id) {

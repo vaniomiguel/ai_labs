@@ -127,6 +127,7 @@ test('upload requires a file but allows missing text after OCR fails', async ({ 
   await save(page, issuer);
   await expect(page.getByText('Tentar novamente')).toHaveCount(0);
   await page.getByText('Editar fatura').click();
+  await stubCategorySuggestions(page);
   await page.route('**/api/invoices/*/extract', route => route.fulfill({ json: { text: 'Recuperado' } }));
   await page.getByRole('button', { name: 'Extrair texto' }).click();
   await expect(page.getByLabel('Texto extraído')).toHaveValue('Recuperado');
@@ -136,6 +137,11 @@ test('upload requires a file but allows missing text after OCR fails', async ({ 
   await expect(page.getByText('Sem ficheiro')).toBeVisible();
   await confirmDeletion(page, issuer);
 });
+
+async function stubCategorySuggestions(page: Page) {
+  await page.route('**/api/invoices/category-suggestions', route =>
+    route.fulfill({ json: { matches: {}, alternatives: {} } }));
+}
 
 async function invoiceScan(page: Page, format: string) {
   const mimeType = 'image/' + format;
@@ -247,6 +253,7 @@ test('manual attachment extraction reads JPEG and PNG', async ({ page }) => {
 });
 
 test('recognizes images and retries the saved attachment without overwriting corrections', async ({ page }) => {
+  await stubCategorySuggestions(page);
   const issuer = 'Teste OCR ' + Date.now();
   await page.goto('/#/registar');
   const retry = page.getByRole('button', { name: 'Extrair texto' });

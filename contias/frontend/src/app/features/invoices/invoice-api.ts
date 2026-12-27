@@ -1,6 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import type { Details, Entry, Mode, Page } from './invoice';
+import type { CategorySuggestions, Details, Entry, Mode, Page } from './invoice';
 
 const endpoint = '/api/invoices';
 const extractionTimeoutMs = 100_000;
@@ -22,6 +22,10 @@ export class InvoiceApi {
     if (file) body.append('file', file);
     const url = file ? endpoint + '/extract' : endpoint + '/' + id + '/extract';
     return this.http.post<{ text: string }>(url, file ? body : null, { timeout: extractionTimeoutMs });
+  }
+
+  suggestCategories(text: string) {
+    return this.http.post<CategorySuggestions>(endpoint + '/category-suggestions', { text }, { timeout: 300_000 });
   }
 
   upload(file: File) {

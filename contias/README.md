@@ -66,13 +66,19 @@ Cada extração de texto tem um limite de 90 segundos. Na extração manual, se 
 
 Para usar o preenchimento automático, inicie o Ollama e execute `ollama pull qwen3.5:9b` no servidor do modelo. O Spring AI liga-se ao Ollama em `http://localhost:11434` no perfil local e em `http://host.docker.internal:11434` no Compose de desenvolvimento. Para usar outro endereço acessível ao backend, defina `SPRING_AI_OLLAMA_BASE_URL`.
 
-Ao carregar a primeira versão do ficheiro em **Carregar fatura**, a aplicação envia o texto extraído ao modelo com os nomes dos seis campos. Sem texto, não há pedido ao modelo. A aplicação aguarda até cinco minutos pela resposta do modelo e não repete automaticamente pedidos falhados. O ficheiro e o texto disponível ficam no formulário. Substituir o ficheiro ou usar **Extrair texto** no formulário não volta a chamar o modelo.
+Em **Carregar fatura**, a aplicação envia ao Ollama o texto extraído, os seis campos da fatura e as categorias selecionáveis do SNC. O modelo usa apenas o texto da fatura para identificar as compras. Não consulta faturas anteriores nem fontes externas. Sem texto, não há pedido ao modelo.
+
+- Se o campo estiver vazio, a aplicação seleciona todas as categorias claramente identificadas. Quando a classificação for ambígua, pode consultar o excerto da fatura e adicionar uma sugestão. As sugestões por aceitar não contam como seleção e são eliminadas ao guardar.
+- Ao clicar em **Extrair texto** e aceitar o texto extraído, a aplicação volta a pedir apenas as categorias. Mantém as seleções existentes e apresenta novas opções para revisão. A extração automática ao substituir o ficheiro não chama o modelo.
+- A aplicação aguarda até cinco minutos pela resposta do modelo e não repete automaticamente pedidos falhados. Se a IA falhar, o ficheiro e o texto disponível ficam no formulário para preenchimento manual.
+
+As instruções de preenchimento estão em `backend/src/main/resources/prompts/`. Os ficheiros `invoice-autofill-system.txt` e `invoice-autofill-user.txt` definem o preenchimento dos campos. O ficheiro `invoice-categories.txt` define as regras de classificação e recebe o catálogo atual. O pedido exclusivo de categorias usa `invoice-categories-user.txt`.
 
 ## Registar faturas
 
 - **Registar fatura** permite guardar com ou sem ficheiro e com ou sem texto extraído.
 - Ao guardar uma fatura válida, o estado passa a **Guardada**. A coluna **Última gravação** regista a data e a hora de cada gravação, incluindo edições posteriores.
-- **Carregar fatura** exige um ficheiro. Reveja o emitente, a identificação fiscal, o número, a data de emissão, o total e a descrição sugeridos. Complete os dados em falta e escolha as categorias manualmente.
+- **Carregar fatura** exige um ficheiro. Reveja o emitente, a identificação fiscal, o número, a data de emissão, o total e a descrição sugeridos. Confirme as categorias selecionadas e complete os dados em falta.
 - Use um PDF, JPEG, PNG ou WebP por fatura. Um PDF pode conter várias páginas da mesma fatura. O limite predefinido é 20 MB. Para o alterar, defina `MAX_FILE_MB` e ajuste `MAX_REQUEST_MB` (24 por omissão) para incluir também os campos e a codificação multipart. Em dev, passe as duas variáveis ao serviço `app`.
 - Selecione uma ou mais categorias do [Código de Contas SNC](https://diariodarepublica.pt/dr/detalhe/portaria/218-2015-69861874). Escolher uma subcategoria substitui a categoria superior. O valor total não é repartido pelas categorias.
 - Abra uma fatura para descarregar o original, editar ou eliminar. Pode retirar o ficheiro e apagar o texto em qualquer edição. A eliminação confirmada remove a fatura, o texto, o anexo e as associações às categorias numa só transação.

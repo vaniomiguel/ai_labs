@@ -30,7 +30,10 @@
           </label>
         </div>
       </section>
-      <app-category-picker [selection]="fields.categories" [catalog]="catalog" />
+      <app-category-picker [selection]="fields.categories" [catalog]="catalog"
+        [suggestions]="review.options()" />
+      @if (review.loading()) { <p role="status">{{ t.classifying }}</p> }
+      @if (review.failed()) { <p role="alert">{{ t.classificationWarning }}</p> }
       <section class="panel">
         <h2>{{ t.document }}</h2>
         <p>{{ t.formats }} {{ limit / 1048576 }} MB. {{ t.one }}</p>

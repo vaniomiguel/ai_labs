@@ -28,6 +28,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import pt.contias.domain.AutofillResult;
 import pt.contias.domain.Document;
 import pt.contias.dto.InvoiceInput;
 import pt.contias.entity.Invoice;
@@ -190,7 +191,7 @@ class InvoiceIntegrationTest {
         var document = new Document("private.pdf", "application/pdf", TestDocuments.pdf(true));
         long id = service.enqueue(document);
         var reader = new InvoiceExtraction(image -> "private scan");
-        when(autofill.suggest(anyString())).thenReturn(Map.of("issuer", "private issuer"));
+        when(autofill.review(anyString())).thenReturn(new AutofillResult(Map.of("issuer", "private issuer"), Map.of(), Map.of()));
         worker(reader).processNext();
         assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
         var input = entry("private issuer", InvoiceInput.FileAction.KEEP, "private text");
@@ -209,13 +210,16 @@ class InvoiceIntegrationTest {
         long id = upload("a.pdf");
         assertRestricted(id);
         when(extraction.extract(any(), any())).thenReturn("text");
-        when(autofill.suggest("text")).thenReturn(Map.of("issuer", "Loja", "total", "10.30"));
+        when(autofill.review("text")).thenReturn(new AutofillResult(Map.of("issuer", "Loja", "total", "10.30"),
+                Map.of("6241", "text", "6243", "text"), Map.of("6233", "text")));
         worker().processNext();
         assertTrue(service.list(0, true).items().isEmpty());
         var draft = service.details(id);
         assertEquals(Invoice.Status.TO_REVIEW, draft.status());
         assertNull(draft.lastSavedAt());
         assertEquals("Loja", draft.issuer());
+        assertEquals(Set.of("6241", "6243"), draft.categories());
+        assertEquals(Map.of("6233", "text"), draft.suggestions());
         assertEquals("10.30", draft.total());
         assertNull(draft.issueDate());
         String invalid = VALID.replace("6243", "bad").replaceFirst("}", ",\"fileAction\":\"KEEP\"}");
@@ -227,6 +231,7 @@ class InvoiceIntegrationTest {
         var saved = service.details(id);
         assertEquals(Invoice.Status.SAVED, saved.status());
         assertNotNull(saved.lastSavedAt());
+        assertTrue(saved.suggestions().isEmpty());
         service.edit(id, edit, null);
         assertTrue(service.details(id).lastSavedAt().isAfter(saved.lastSavedAt()));
         assertEquals(List.of("UPLOADED", "UPDATE_FAILED", "PROCESSING", "AI_STARTED", "AI_FINISHED", "TO_REVIEW",
@@ -238,7 +243,7 @@ class InvoiceIntegrationTest {
         long first = upload("a.pdf");
         long second = upload("b.pdf");
         when(extraction.extract(any(), any())).thenThrow(new ExtractionFailed("OCR")).thenReturn("OCR text");
-        when(autofill.suggest("OCR text")).thenThrow(new ExtractionFailed("AI"));
+        when(autofill.review("OCR text")).thenThrow(new ExtractionFailed("AI"));
         worker().processNext();
         verifyNoInteractions(autofill);
         assertNull(service.details(first).total());
@@ -258,9 +263,10 @@ class InvoiceIntegrationTest {
         long id = upload("ai.pdf");
         String url = "/api/invoices/" + id;
         when(extraction.extract(any(), any())).thenReturn("text");
-        when(autofill.suggest("text")).thenThrow(new ExtractionFailed("offline"))
+        when(autofill.review("text")).thenThrow(new ExtractionFailed("offline"))
                 .thenThrow(new ExtractionFailed("offline"))
-                .thenReturn(Map.of("issuer", "Other", "total", "5.00", "number", "FT 12"));
+                .thenReturn(new AutofillResult(Map.of("issuer", "Other", "total", "5.00", "number", "FT 12"),
+                        Map.of("6241", "text"), Map.of()));
         worker().processNext();
         mvc.perform(get(url)).andExpect(jsonPath("$.processingError").value("AI"));
         for (boolean pending : List.of(true, false)) {
@@ -268,6 +274,7 @@ class InvoiceIntegrationTest {
                     .andExpect(jsonPath("$.items[0].processingError").value("AI"));
         }
         db.sql("update invoice set issuer = 'Manual', total = 12 where id = ?").param(id).update();
+        db.sql("insert into invoice_category values (?, '6243')").param(id).update();
         mvc.perform(post(url + "/retry")).andExpect(status().isAccepted());
         mvc.perform(post(url + "/retry")).andExpect(status().isConflict());
         worker().processNext();
@@ -279,6 +286,8 @@ class InvoiceIntegrationTest {
         assertEquals("Manual", review.issuer());
         assertEquals("12.00", review.total());
         assertEquals("FT 12", review.number());
+        assertEquals(Set.of("6243"), review.categories());
+        assertEquals(Map.of("6241", "text"), review.suggestions());
         assertNull(review.processingError());
         assertTrue(service.list(0, true).items().isEmpty());
         mvc.perform(post(url + "/retry")).andExpect(status().isBadRequest());
@@ -288,7 +297,7 @@ class InvoiceIntegrationTest {
     void retriesOcrBeforeAiAndClearsWarningOnManualSave() throws Exception {
         long id = upload("ocr.pdf");
         when(extraction.extract(any(), any())).thenThrow(new ExtractionFailed("OCR")).thenReturn("text");
-        when(autofill.suggest("text")).thenThrow(new ExtractionFailed("offline"));
+        when(autofill.review("text")).thenThrow(new ExtractionFailed("offline"));
         worker().processNext();
         assertEquals(Invoice.ProcessingError.OCR, service.details(id).processingError());
         service.retry(id);
@@ -302,6 +311,19 @@ class InvoiceIntegrationTest {
     }
 
     @Test
+    void failedSuggestionWriteRollsBackReviewAndSelections() throws Exception {
+        long id = upload("rollback.pdf");
+        when(extraction.extract(any(), any())).thenReturn("text");
+        when(autofill.review("text")).thenReturn(new AutofillResult(
+                Map.of("issuer", "Loja"), Map.of("6241", "text"), Map.of("invalid", "text")));
+        worker().processNext();
+        var draft = service.details(id);
+        assertEquals(Invoice.ProcessingError.PROCESSING, draft.processingError());
+        assertNull(draft.issuer());
+        assertTrue(draft.categories().isEmpty());
+    }
+
+    @Test
     void skipsReviewWhenInvoiceLeavesProcessingDuringExtraction() throws Exception {
         long id = upload("changed.pdf");
         when(extraction.extract(any(), any())).thenAnswer(call -> {
@@ -310,14 +332,19 @@ class InvoiceIntegrationTest {
             return "obsolete";
         });
 
+        when(autofill.review("obsolete")).thenReturn(new AutofillResult(
+                Map.of(), Map.of("6241", "obsolete"), Map.of("6243", "obsolete")));
         worker().processNext();
 
+        assertTrue(service.details(id).categories().isEmpty());
+        assertTrue(service.details(id).suggestions().isEmpty());
         assertEquals("updated", service.details(id).extractText());
         assertTrue(logs.events(id).contains("REVIEW_SKIPPED"));
     }
 
     @Test
     void unexpectedErrorReleasesNextInvoice() throws Exception {
+        when(autofill.review("text")).thenReturn(AutofillResult.EMPTY);
         long first = upload("broken.pdf");
         long second = upload("next.pdf");
         when(extraction.extract(any(), any())).thenThrow(new IllegalStateException()).thenReturn("text");
@@ -333,11 +360,12 @@ class InvoiceIntegrationTest {
         long first = upload("a.pdf");
         var started = new CountDownLatch(1);
         when(extraction.extract(any(), any())).thenAnswer(call -> call.getArgument(0, Document.class).filename());
-        when(autofill.suggest("a.pdf")).thenAnswer(call -> {
+        when(autofill.review("b.pdf")).thenReturn(AutofillResult.EMPTY);
+        when(autofill.review("a.pdf")).thenAnswer(call -> {
             started.countDown();
             new CountDownLatch(1).await(15, TimeUnit.SECONDS);
-            return Map.of();
-        }).thenReturn(Map.of("issuer", "Recovered"));
+            return AutofillResult.EMPTY;
+        }).thenReturn(new AutofillResult(Map.of("issuer", "Recovered"), Map.of(), Map.of()));
         var running = new java.util.concurrent.FutureTask<Void>(() -> {
             worker().processNext();
             return null;

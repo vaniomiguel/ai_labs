@@ -16,11 +16,14 @@ export interface Summary {
   categories: string[];
 }
 export interface Page { items: (Summary & { filename: string | null })[]; more: boolean }
+export type Evidence = Record<string, string>;
+export interface CategorySuggestions { matches: Evidence; alternatives: Evidence }
 export interface Details extends Summary {
+  suggestions: Evidence;
   taxId: string | null;
   description: string | null;
   extractText: string | null;
   file: { filename: string; mediaType: string; sizeBytes: number } | null;
 }
-export type Entry = Omit<Details, 'id' | 'file' | 'status' | 'processingError' | 'lastSavedAt'>;
+export type Entry = Omit<Details, 'suggestions' | 'id' | 'file' | 'status' | 'processingError' | 'lastSavedAt'>;
 export type Mode = 'manual' | 'edit';

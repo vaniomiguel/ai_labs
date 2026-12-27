@@ -4,7 +4,9 @@ import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import pt.contias.domain.InvoiceFields;
 import pt.contias.exception.InvalidInvoice;
@@ -37,6 +39,13 @@ public class Invoice {
     @Column(name = "code")
     private Set<String> categories = new HashSet<>();
 
+    @ElementCollection
+    @CollectionTable(name = "invoice_category_suggestion", joinColumns = @JoinColumn(name = "invoice_id"))
+    @MapKeyColumn(name = "code")
+    @Column(name = "evidence")
+    private Map<String, String> suggestions = new HashMap<>();
+
+    public Map<String, String> suggestions() { return Map.copyOf(suggestions); }
     public Long id() { return id; }
     public Status status() { return status; }
     public ProcessingError processingError() { return processingError; }
@@ -73,6 +82,7 @@ public class Invoice {
         number = fields.number();
         description = fields.description().strip();
         extractText = fields.extractText();
+        suggestions.clear();
         categories.clear();
         categories.addAll(fields.categories());
     }

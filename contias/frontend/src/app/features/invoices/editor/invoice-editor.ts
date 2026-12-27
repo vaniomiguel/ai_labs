@@ -10,13 +10,14 @@ import { CategoryApi, type Catalog, type Category } from '../../categories/categ
 import { CategoryPicker } from '../../categories/category-picker';
 import type { Details, Mode } from '../invoice';
 import { validateFile } from '../attachment';
+import { CategoryReview } from './category-review';
 import { ExtractionPreview } from './extraction-preview';
 
 const nonBlank = [Validators.required, Validators.pattern(/\S/u)];
 const totalPattern = /^(?!0+(?:[.,]0+)?$)\d{1,17}(?:[.,]\d{1,2})?$/;
 
 @Component({
-  providers: [ExtractionPreview],
+  providers: [ExtractionPreview, CategoryReview],
   imports: [ReactiveFormsModule, RouterLink, CategoryPicker],
   templateUrl: './invoice-editor.html'
 })
@@ -41,6 +42,7 @@ export class InvoiceEditor {
   readonly fields = this.form.controls;
   readonly ready = signal(false);
   readonly busy = signal(false);
+  readonly review = inject(CategoryReview);
   readonly preview = inject(ExtractionPreview);
   readonly error = signal('');
   catalog: Category[] = [];
@@ -52,9 +54,10 @@ export class InvoiceEditor {
   fileError = '';
 
   constructor() {
+    this.fields.extractText.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.review.clear());
     this.route.paramMap.pipe(
       tap(params => {
-        this.preview.cancel();
+        this.cancelPreview();
         this.id = Number(params.get('id'));
         this.ready.set(false);
         this.error.set('');
@@ -85,21 +88,27 @@ export class InvoiceEditor {
         extractText: invoice.extractText ?? '', total: invoice.total?.replace('.', ',') ?? ''
       });
     }
+    this.review.options.set(invoice?.suggestions ?? {});
     this.ready.set(true);
+  }
+
+  private cancelPreview() {
+    this.preview.cancel();
+    this.review.clear();
   }
 
   choose(input: HTMLInputElement) {
     const file = input.files?.item(0);
     if (!file) return;
-    this.preview.cancel();
+    this.cancelPreview();
     this.fileError = validateFile(file, this.limit);
     this.file = this.fileError ? null : file;
     input.value = '';
-    if (this.file) this.extract();
+    if (this.file) this.extract(false);
   }
 
   clearFile() {
-    this.preview.cancel();
+    this.cancelPreview();
     if (this.fileError) {
       this.fileError = '';
       return;
@@ -114,6 +123,7 @@ export class InvoiceEditor {
 
   save() {
     if (!this.canSave) return;
+    this.review.cancel();
     this.busy.set(true);
     this.error.set('');
     const values = this.form.getRawValue();
@@ -132,15 +142,17 @@ export class InvoiceEditor {
     return !!this.file || (!!this.original && !this.remove);
   }
 
-  extract() {
+  extract(classify = true) {
     if (!this.canExtract || this.preview.loading() || this.busy()) return;
-    this.preview.start(this.file, this.id, text => this.applyText(text));
+    this.review.cancel();
+    this.preview.start(this.file, this.id, text => this.applyText(text, classify));
   }
 
-  private applyText(text: string) {
+  private applyText(text: string, classify: boolean) {
     const control = this.fields.extractText;
     if (control.value.trim() && !window.confirm(this.t.replaceText)) return;
     control.setValue(text);
     control.markAsDirty();
+    if (classify) this.review.classify(text, this.fields.categories);
   }
 }

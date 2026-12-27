@@ -13,6 +13,16 @@
       <button type="button" (click)="toggle(code)">{{ code }} · {{ labels.get(code) }} ×</button>
     }
   </div>
+  @for (option of options(); track option[0]) {
+    @if (!selection().value.includes(option[0]) && !ancestor(option[0])) {
+      <div class="actions category-suggestion">
+        <button type="button" (click)="toggle(option[0])">
+          {{ t.suggestedCategory }} {{ option[0] }} · {{ labels.get(option[0]) }}
+        </button>
+        <small>«{{ option[1] }}»</small>
+      </div>
+    }
+  }
   <label>{{ t.categorySearch }}
     <input type="search" [formControl]="categoryQuery" (keydown.enter)="$event.preventDefault()">
   </label>

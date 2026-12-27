@@ -57,9 +57,13 @@ public class InvoiceFlowLog {
         }
 
         public Map<String, String> ai(String text, Function<String, Map<String, String>> operation) {
+            return ai(text, operation, Map.of());
+        }
+
+        public <T> T ai(String text, Function<String, T> operation, T empty) {
             if (text == null || text.isBlank()) {
                 event("AI_SKIPPED reason=NO_TEXT");
-                return Map.of();
+                return empty;
             }
             if (key == null) return operation.apply(text);
             event("AI_STARTED");
