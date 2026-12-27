@@ -1,5 +1,39 @@
 # Contias
 
+## Arranque rápido
+
+Execute os passos por ordem a partir de `contias/`.
+
+1. **Recriar a base de dados local.** Este passo elimina os dados locais.
+
+   ```sh
+   docker compose -f compose.local.yaml down --volumes
+   docker compose -f compose.local.yaml up -d db
+   ```
+
+2. **Construir e iniciar o serviço Docker de OCR.**
+
+   ```sh
+   docker compose -f compose.local.yaml up -d --build tesseract
+   ```
+
+3. **Iniciar o backend Java.**
+
+   ```sh
+   cd backend
+   mvn spring-boot:run
+   ```
+
+4. **Iniciar o frontend.** Num segundo terminal, a partir de `contias/`, execute os comandos abaixo.
+
+   ```sh
+   cd frontend
+   npm ci
+   npm start
+   ```
+
+Abra [Contias local](http://127.0.0.1:4292).
+
 Aplicação autónoma para gerir faturas de compra em euros. Cada instalação usa a sua própria base de dados. Não é necessário configurar a empresa.
 
 **Uso local.** A aplicação não pede autenticação. Qualquer pessoa com acesso pode consultar, alterar e eliminar faturas de forma permanente. Os endereços publicados usam a interface de loopback. Não exponha a aplicação à Internet. Os volumes persistentes não substituem cópias de segurança.
