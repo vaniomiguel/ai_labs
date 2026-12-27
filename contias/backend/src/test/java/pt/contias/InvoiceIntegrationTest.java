@@ -206,6 +206,33 @@ class InvoiceIntegrationTest {
     }
 
     @Test
+    void acceptsCompleteReviewOnceWithoutChangingInvoiceData() throws Exception {
+        long id = upload("review.pdf");
+        String url = "/api/invoices/" + id + "/accept";
+        mvc.perform(post(url)).andExpect(status().isConflict());
+        when(extraction.extract(any(), any())).thenReturn("text");
+        var fields = Map.of("issuer", "Loja", "total", "10.30", "issueDate", "2026-02-19", "description", "Luz");
+        when(autofill.review("text")).thenReturn(new AutofillResult(fields, Map.of(), Map.of("6243", "text")));
+        worker().processNext();
+        mvc.perform(post(url)).andExpect(status().isBadRequest());
+        assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
+        db.sql("insert into invoice_category values (?, '6241')").param(id).update();
+
+        mvc.perform(post(url)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SAVED"))
+                .andExpect(jsonPath("$.suggestions").isEmpty())
+                .andExpect(jsonPath("$.file.filename").value("review.pdf"));
+        var saved = service.details(id);
+        assertNotNull(saved.lastSavedAt());
+        assertEquals("text", saved.extractText());
+        assertEquals("10.30", saved.total());
+        assertEquals(Set.of("6241"), saved.categories());
+        assertEquals("SAVED", logs.events(id).getLast());
+        mvc.perform(post(url)).andExpect(status().isBadRequest());
+        assertEquals(saved, service.details(id));
+    }
+
+    @Test
     void uploadIsLockedUntilReviewAndEachValidSaveUpdatesTime() throws Exception {
         long id = upload("a.pdf");
         assertRestricted(id);

@@ -5,7 +5,12 @@
     <h1>{{ t.detail }}</h1>
     <div class="actions">
       <button class="danger" [disabled]="busy()" (click)="confirmation.showModal()">{{ t.delete }}</button>
-      <a class="button primary" [routerLink]="['/faturas', i.id, 'editar']">{{ t.edit }}</a>
+      <a class="button" [class.primary]="i.status !== 'TO_REVIEW'" [routerLink]="['/faturas', i.id, 'editar']">
+        {{ i.status === 'TO_REVIEW' ? t.review : t.edit }}
+      </a>
+      @if (i.status === 'TO_REVIEW') {
+        <button class="primary" [disabled]="busy() || !canAccept()" (click)="accept(i)">{{ t.accept }}</button>
+      }
     </div>
   </div>
   @if (i.processingError) {

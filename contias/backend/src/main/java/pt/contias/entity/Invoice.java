@@ -71,10 +71,20 @@ public class Invoice {
         return this;
     }
 
-    public void update(InvoiceFields fields) {
+    public void accept() {
+        if (status != Status.TO_REVIEW) throw new InvalidInvoice("status");
+        markSaved();
+    }
+
+    private void markSaved() {
         status = Status.SAVED;
         processingError = null;
         lastSavedAt = Instant.now();
+        suggestions.clear();
+    }
+
+    public void update(InvoiceFields fields) {
+        markSaved();
         issueDate = fields.issueDate();
         total = fields.total();
         issuer = fields.issuer().strip();
@@ -82,7 +92,6 @@ public class Invoice {
         number = fields.number();
         description = fields.description().strip();
         extractText = fields.extractText();
-        suggestions.clear();
         categories.clear();
         categories.addAll(fields.categories());
     }

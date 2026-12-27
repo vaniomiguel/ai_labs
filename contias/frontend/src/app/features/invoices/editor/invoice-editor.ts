@@ -8,13 +8,12 @@ import { problem } from '../../../core/problem';
 import { copy } from '../../../core/pt-PT';
 import { CategoryApi, type Catalog, type Category } from '../../categories/category-api';
 import { CategoryPicker } from '../../categories/category-picker';
-import type { Details, Mode } from '../invoice';
+import { taxIdPattern, totalPattern, type Details, type Mode } from '../invoice';
 import { validateFile } from '../attachment';
 import { CategoryReview } from './category-review';
 import { ExtractionPreview } from './extraction-preview';
 
 const nonBlank = [Validators.required, Validators.pattern(/\S/u)];
-const totalPattern = /^(?!0+(?:[.,]0+)?$)\d{1,17}(?:[.,]\d{1,2})?$/;
 
 @Component({
   providers: [ExtractionPreview, CategoryReview],
@@ -31,7 +30,7 @@ export class InvoiceEditor {
   readonly mode: Mode = this.route.snapshot.data['mode'];
   readonly form = inject(NonNullableFormBuilder).group({
     issuer: ['', nonBlank],
-    taxId: ['', Validators.pattern(/^[\p{L}\p{N}]*$/u)],
+    taxId: ['', Validators.pattern(taxIdPattern)],
     number: '',
     issueDate: ['', Validators.required],
     total: ['', [Validators.required, Validators.pattern(totalPattern)]],

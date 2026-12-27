@@ -120,7 +120,7 @@ test('upload requires a file but allows missing text after OCR fails', async ({ 
   await page.getByRole('button', { name: 'Tentar novamente' }).click();
   await expect(row).toContainText('Por rever', { timeout: 15000 });
   await row.click();
-  await page.getByText('Editar fatura').click();
+  await page.getByText('Rever fatura').click();
   await expect(page.getByLabel('Valor total')).toHaveValue('');
   await expect(page.getByText('Guardar fatura')).toBeDisabled();
   await fillInvoice(page, issuer);
@@ -218,6 +218,31 @@ test('pending rows stay locked and refresh until ready for review', async ({ pag
   await expect(page.locator('.row[href]')).toContainText('Por rever');
 });
 
+test('accepts a complete review in place and can retry a failed request', async ({ page }) => {
+  const invoice = {
+    id: 123, status: 'TO_REVIEW', issuer: 'Loja', issueDate: '2026-02-19',
+    total: '12.30', description: 'Luz', categories: ['6241']
+  };
+  await page.route('**/api/invoices/123', route => route.fulfill({ json: invoice }));
+  const endpoint = '**/api/invoices/123/accept';
+  await page.route(endpoint, route => {
+    expect(route.request().method()).toBe('POST');
+    return route.fulfill({ json: { ...invoice, status: 'SAVED' } });
+  });
+  await page.route(endpoint, route => route.fulfill({ status: 500 }), { times: 1 });
+  await page.goto('/#/faturas/123');
+  const accept = page.getByRole('button', { name: 'Aceitar fatura' });
+  await accept.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByText('Por rever')).toBeVisible();
+  await accept.click();
+  await expect(page.getByText('Guardada')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(accept).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Editar fatura' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/faturas\/123$/);
+});
+
 test('review opens with editable suggestions and requires a category', async ({ page }) => {
   const text = 'Loja 501234567 FT 123';
   await page.route('**/api/invoices/123', route => route.fulfill({ json: {
@@ -225,7 +250,10 @@ test('review opens with editable suggestions and requires a category', async ({ 
     issueDate: '2026-02-19', total: '12.30', description: 'Luz', extractText: text,
     categories: [], file: { filename: 'fatura.pdf' }
   } }));
-  await page.goto('/#/faturas/123/editar');
+  await page.goto('/#/faturas/123');
+  await expect(page.getByRole('button', { name: 'Aceitar fatura' })).toBeDisabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Rever fatura' }).click();
   const issuer = page.getByLabel('Nome do emitente');
   await expect(page.getByLabel('Texto extraído')).toHaveValue(text);
   await expect(issuer).toHaveValue('Loja');

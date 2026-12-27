@@ -1,3 +1,6 @@
+export const totalPattern = /^(?!0+(?:[.,]0+)?$)\d{1,17}(?:[.,]\d{1,2})?$/;
+export const taxIdPattern = /^[\p{L}\p{N}]*$/u;
+
 export type Status = 'WAITING' | 'PROCESSING' | 'TO_REVIEW' | 'SAVED';
 
 export function isPending(status: Status) {

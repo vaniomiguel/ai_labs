@@ -48,6 +48,11 @@ class InvoiceController {
         return new Created(service.enqueue(document(request)));
     }
 
+    @PostMapping("/invoices/{id}/accept")
+    Details accept(@PathVariable long id) {
+        return service.accept(id);
+    }
+
     @PostMapping("/invoices/{id}/retry")
     @ResponseStatus(HttpStatus.ACCEPTED)
     void retry(@PathVariable long id) {

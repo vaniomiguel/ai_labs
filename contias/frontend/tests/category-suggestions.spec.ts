@@ -31,7 +31,7 @@ test('alternatives need review and accepted text fills multiple categories', asy
   const save = page.getByRole('button', { name: 'Guardar fatura' });
   await expect(save).toBeDisabled();
   await extract(page, false);
-  await expect(page.getByText('Extrair texto')).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Extrair texto' })).toBeEnabled();
   await extract(page);
   await expect(page.locator('.chips button')).toHaveCount(2);
   expect(calls).toBe(1);

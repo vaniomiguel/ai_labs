@@ -1,5 +1,6 @@
 package pt.contias.service;
 
+import jakarta.validation.Validator;
 import java.math.BigDecimal;
 import java.util.Set;
 import org.springframework.stereotype.Service;
@@ -24,8 +25,11 @@ public class InvoiceService {
     private final InvoiceQueries queries;
     private final InvoiceFlowLog flow;
     private final CategoryService categories;
+    private final Validator validator;
 
-    InvoiceService(CategoryService categories, Invoices invoices, InvoiceQueries queries, InvoiceFlowLog flow) {
+    InvoiceService(CategoryService categories, Invoices invoices, InvoiceQueries queries,
+                   InvoiceFlowLog flow, Validator validator) {
+        this.validator = validator;
         this.categories = categories;
         this.invoices = invoices;
         this.queries = queries;
@@ -56,6 +60,22 @@ public class InvoiceService {
         queries.replaceFile(invoice.id(), file);
         flow.afterCommit(invoice, "UPLOADED");
         return invoice.id();
+    }
+
+    @Transactional
+    public Details accept(long id) {
+        var invoice = locked(id);
+        String total = invoice.total() == null ? null : invoice.total().toPlainString();
+        var input = new InvoiceInput(invoice.issueDate(), total, invoice.issuer(), invoice.taxId(),
+                invoice.number(), invoice.description(), invoice.categories(), invoice.extractText(), KEEP);
+        var violations = validator.validate(input);
+        if (!violations.isEmpty()) {
+            throw new InvalidInvoice(violations.iterator().next().getPropertyPath().toString());
+        }
+        categories.validateSelection(input.categories());
+        invoice.accept();
+        flow.afterCommit(invoice, "SAVED");
+        return queries.details(invoice);
     }
 
     @Transactional

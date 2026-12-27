@@ -14,6 +14,7 @@ export class InvoiceApi {
   }
 
   load(id: number) { return this.http.get<Details>(endpoint + '/' + id); }
+  accept(id: number) { return this.http.post<Details>(endpoint + '/' + id + '/accept', null); }
   retry(id: number) { return this.http.post<void>(endpoint + '/' + id + '/retry', null); }
   delete(id: number) { return this.http.delete<void>(endpoint + '/' + id); }
 

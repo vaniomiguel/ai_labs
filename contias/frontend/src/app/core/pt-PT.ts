@@ -3,6 +3,7 @@ export const copy = {
   empty: 'Ainda não há faturas', start: 'Registe os dados manualmente ou carregue um PDF ou uma imagem.',
   previous: 'Anterior', next: 'Seguinte', page: 'Página', loading: 'A carregar…', retry: 'Tentar novamente',
   back: 'Voltar às faturas', detail: 'Detalhes da fatura', edit: 'Editar fatura', delete: 'Eliminar',
+  accept: 'Aceitar fatura', review: 'Rever fatura',
   confirm: 'Eliminar esta fatura?', warning: 'Esta ação é permanente e elimina também o ficheiro associado.',
   save: 'Guardar fatura', saving: 'A guardar…', cancel: 'Cancelar', download: 'Descarregar',
   remove: 'Remover ficheiro', undo: 'Manter original', choose: 'Selecionar ficheiro',
