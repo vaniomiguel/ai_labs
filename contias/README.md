@@ -48,13 +48,13 @@ O PDFBox lê o texto dos PDF no processo Java. Para imagens e páginas digitaliz
 - No perfil `local` (`OCR_EXECUTION_MODE=docker`), o backend chama `docker compose exec -T` no serviço `tesseract`. O terminal ou IDE precisa de acesso ao Docker. Se iniciar o backend fora de `ai_labs/`, `contias/` ou `contias/backend/`, defina `OCR_COMPOSE_FILE` com o caminho absoluto para `compose.local.yaml`.
 - Nos restantes perfis (`OCR_EXECUTION_MODE=native`), o backend executa o Tesseract incluído na própria imagem da aplicação. Não precisa de acesso ao Docker nem de outro serviço.
 
-Em **Carregar fatura**, a aplicação guarda o ficheiro e a fatura na mesma transação e confirma a receção. Pode sair do ecrã ou carregar mais ficheiros. O filtro **Pendentes** mostra as faturas **Em espera** e **Em processamento**. Enquanto estiverem nesses estados, não pode abrir, alterar, descarregar ou eliminar as faturas.
+Em **Carregar fatura**, a aplicação guarda o ficheiro e a fatura na mesma transação e confirma a receção. Pode sair do ecrã ou carregar mais ficheiros. O filtro **Pendentes** mostra as faturas **Em espera**, **Em processamento** e **Por rever**. Enquanto estiverem em espera ou em processamento, não pode abrir, alterar, descarregar ou eliminar as faturas.
 
 A fila fica no PostgreSQL. O backend processa uma fatura de cada vez por ordem de chegada. Após uma interrupção, retoma a fatura em curso antes de passar à seguinte. A lista atualiza-se a cada três segundos enquanto houver faturas visíveis em espera ou em processamento.
 
-Se a extração de texto, o preenchimento por IA ou outra etapa falhar, a fatura fica **Por rever**, com um aviso em **Todas** e **Pendentes**. Pode abrir a fatura e preenchê-la manualmente. Ao guardar, o aviso desaparece e a fatura sai de **Pendentes**.
+Se a extração de texto, o preenchimento por IA ou outra etapa falhar, a fatura fica **Por rever**, com um aviso em **Todas** e **Pendentes**. Pode abrir a fatura e preenchê-la manualmente. Pode guardar alterações e voltar a tentar o processamento enquanto a fatura estiver **Por rever** e tiver o aviso.
 
-Escolha **Tentar novamente** nos detalhes da fatura para voltar a colocar a fatura na fila. Se já houver texto, a aplicação reutiliza-o. Caso contrário, repete a extração antes de chamar a IA. A nova tentativa só preenche campos vazios. Se tiver êxito, a fatura sai de **Pendentes** e continua **Por rever** em **Todas**.
+Escolha **Tentar novamente** nos detalhes da fatura para voltar a colocar a fatura na fila. Se já houver texto, a aplicação reutiliza-o. Caso contrário, repete a extração antes de chamar a IA. A nova tentativa só preenche campos vazios. Se tiver êxito, o aviso desaparece e a fatura continua **Por rever** em **Todas** e **Pendentes**.
 
 No registo manual e na edição, selecionar um ficheiro inicia a extração de texto no formulário. Pode editar os outros campos durante a extração. Só ao guardar é que a aplicação regista essas alterações.
 
@@ -68,7 +68,7 @@ Para usar o preenchimento automático, inicie o Ollama e execute `ollama pull qw
 
 Em **Carregar fatura**, a aplicação envia ao Ollama o texto extraído, os seis campos da fatura e as categorias selecionáveis do SNC. O modelo usa apenas o texto da fatura para identificar as compras. Não consulta faturas anteriores nem fontes externas. Sem texto, não há pedido ao modelo.
 
-- Se o campo estiver vazio, a aplicação seleciona todas as categorias claramente identificadas. Quando a classificação for ambígua, pode consultar o excerto da fatura e adicionar uma sugestão. As sugestões por aceitar não contam como seleção e são eliminadas ao guardar.
+- Se o campo estiver vazio, a aplicação seleciona todas as categorias claramente identificadas. Quando a classificação for ambígua, pode consultar o excerto da fatura e adicionar uma sugestão. As sugestões por aceitar não contam como seleção. As sugestões guardadas mantêm-se durante a revisão até aceitar a fatura ou alterar o ficheiro ou o texto extraído.
 - Ao clicar em **Extrair texto** e aceitar o texto extraído, a aplicação volta a pedir apenas as categorias. Mantém as seleções existentes e apresenta novas opções para revisão. A extração automática ao substituir o ficheiro não chama o modelo.
 - A aplicação aguarda até cinco minutos pela resposta do modelo e não repete automaticamente pedidos falhados. Se a IA falhar, o ficheiro e o texto disponível ficam no formulário para preenchimento manual.
 
@@ -77,7 +77,9 @@ As instruções de preenchimento estão em `backend/src/main/resources/prompts/`
 ## Registar faturas
 
 - **Registar fatura** permite guardar com ou sem ficheiro e com ou sem texto extraído.
-- Ao guardar uma fatura válida, o estado passa a **Guardada**. A coluna **Última gravação** regista a data e a hora de cada gravação, incluindo edições posteriores.
+- No registo manual ou na revisão, **Guardar** exige o nome do emitente. Pode deixar os restantes campos em branco. Mesmo com todos os dados preenchidos, a fatura fica **Por rever** e continua em **Pendentes**.
+- **Aceitar** grava as alterações e passa a fatura a **Aceite**. Preencha o emitente, a data de emissão, um total positivo, a descrição e pelo menos uma categoria válida. A fatura sai de **Pendentes** e permanece em **Todas**.
+- Ao editar uma fatura **Aceite**, **Guardar** exige os mesmos dados obrigatórios e mantém o estado **Aceite**. A coluna **Última gravação** regista a data e a hora de cada gravação.
 - **Carregar fatura** exige um ficheiro. Reveja o emitente, a identificação fiscal, o número, a data de emissão, o total e a descrição sugeridos. Confirme as categorias selecionadas e complete os dados em falta.
 - Use um PDF, JPEG, PNG ou WebP por fatura. Um PDF pode conter várias páginas da mesma fatura. O limite predefinido é 20 MB. Para o alterar, defina `MAX_FILE_MB` e ajuste `MAX_REQUEST_MB` (24 por omissão) para incluir também os campos e a codificação multipart. Em dev, passe as duas variáveis ao serviço `app`.
 - Selecione uma ou mais categorias do [Código de Contas SNC](https://diariodarepublica.pt/dr/detalhe/portaria/218-2015-69861874). Escolher uma subcategoria substitui a categoria superior. O valor total não é repartido pelas categorias.

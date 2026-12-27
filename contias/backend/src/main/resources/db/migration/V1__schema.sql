@@ -13,13 +13,13 @@ create table invoice (
     number text,
     description text,
     extract_text text,
-    status text not null check (status in ('WAITING', 'PROCESSING', 'TO_REVIEW', 'SAVED')),
+    status text not null check (status in ('WAITING', 'PROCESSING', 'TO_REVIEW', 'ACCEPTED')),
     processing_error text check (processing_error in ('OCR', 'AI', 'PROCESSING')),
     last_saved_at timestamptz,
     created_at timestamptz not null default now(),
-    check ((status = 'SAVED') = (last_saved_at is not null)),
-    check (status <> 'SAVED' or (issue_date is not null and total is not null
-        and issuer is not null and description is not null))
+    check (status <> 'ACCEPTED' or (last_saved_at is not null and issue_date is not null
+        and total is not null and nullif(trim(issuer), '') is not null
+        and nullif(trim(description), '') is not null))
 );
 
 create unique index single_processing_invoice on invoice (status) where status = 'PROCESSING';

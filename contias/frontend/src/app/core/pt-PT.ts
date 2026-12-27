@@ -3,9 +3,9 @@ export const copy = {
   empty: 'Ainda não há faturas', start: 'Registe os dados manualmente ou carregue um PDF ou uma imagem.',
   previous: 'Anterior', next: 'Seguinte', page: 'Página', loading: 'A carregar…', retry: 'Tentar novamente',
   back: 'Voltar às faturas', detail: 'Detalhes da fatura', edit: 'Editar fatura', delete: 'Eliminar',
-  accept: 'Aceitar fatura', review: 'Rever fatura',
+  accept: 'Aceitar', review: 'Rever fatura',
   confirm: 'Eliminar esta fatura?', warning: 'Esta ação é permanente e elimina também o ficheiro associado.',
-  save: 'Guardar fatura', saving: 'A guardar…', cancel: 'Cancelar', download: 'Descarregar',
+  save: 'Guardar', saving: 'A guardar…', cancel: 'Cancelar', download: 'Descarregar',
   remove: 'Remover ficheiro', undo: 'Manter original', choose: 'Selecionar ficheiro',
   fields: {
     issuer: 'Nome do emitente', issueDate: 'Data de emissão', total: 'Valor total (€)',
@@ -15,6 +15,7 @@ export const copy = {
   short: {issuer: 'Emitente', number: 'N.º da fatura', date: 'Emissão', total: 'Total', file: 'Ficheiro'},
   invoice: 'Dados da fatura', document: 'Documento', none: 'Sem ficheiro',
   categoryHint: 'Escolha uma ou mais categorias.', required: 'Os campos com * são obrigatórios.',
+  reviewRequired: 'Para guardar, indique o emitente. Para aceitar, preencha os campos com *.',
   suggestedCategory: 'Sugestão da IA · Adicionar',
   classifying: 'A identificar categorias…',
   classificationWarning: 'Não foi possível sugerir categorias. Pode selecioná-las manualmente.',
@@ -23,7 +24,7 @@ export const copy = {
   textHint: 'Reveja ou introduza o texto da fatura.', formats: 'PDF, JPEG, PNG ou WebP · até',
   extract: 'Extrair texto', extracting: 'A extrair texto…',
   uploaded: 'Fatura recebida', queued: 'A fatura entrou na fila de processamento. Pode continuar a trabalhar ou carregar outra fatura.',
-  status: { WAITING: 'Em espera', PROCESSING: 'Em processamento', TO_REVIEW: 'Por rever', SAVED: 'Guardada' },
+  status: { WAITING: 'Em espera', PROCESSING: 'Em processamento', TO_REVIEW: 'Por rever', ACCEPTED: 'Aceite' },
   all: 'Todas', pending: 'Pendentes', noPending: 'Não há faturas pendentes.',
   state: 'Estado', lastSaved: 'Última gravação',
   processingError: {

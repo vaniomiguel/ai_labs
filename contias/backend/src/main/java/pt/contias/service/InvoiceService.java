@@ -1,6 +1,7 @@
 package pt.contias.service;
 
 import jakarta.validation.Validator;
+import jakarta.validation.groups.Default;
 import java.math.BigDecimal;
 import java.util.Set;
 import org.springframework.stereotype.Service;
@@ -16,6 +17,7 @@ import pt.contias.exception.MissingInvoice;
 import pt.contias.logging.InvoiceFlowLog;
 import pt.contias.repository.InvoiceQueries;
 import pt.contias.repository.Invoices;
+import static pt.contias.dto.InvoiceInput.Action.ACCEPT;
 import static pt.contias.dto.InvoiceInput.FileAction.*;
 
 @Service
@@ -67,12 +69,8 @@ public class InvoiceService {
         var invoice = locked(id);
         String total = invoice.total() == null ? null : invoice.total().toPlainString();
         var input = new InvoiceInput(invoice.issueDate(), total, invoice.issuer(), invoice.taxId(),
-                invoice.number(), invoice.description(), invoice.categories(), invoice.extractText(), KEEP);
-        var violations = validator.validate(input);
-        if (!violations.isEmpty()) {
-            throw new InvalidInvoice(violations.iterator().next().getPropertyPath().toString());
-        }
-        categories.validateSelection(input.categories());
+                invoice.number(), invoice.description(), invoice.categories(), invoice.extractText(), KEEP, ACCEPT);
+        validate(input, true);
         invoice.accept();
         flow.afterCommit(invoice, "SAVED");
         return queries.details(invoice);
@@ -88,9 +86,8 @@ public class InvoiceService {
     @Transactional
     public long create(InvoiceInput input, Document file) {
         if (input.fileAction() != null) throw new InvalidInvoice("fileAction");
-        categories.validateSelection(input.categories());
-        var invoice = new Invoice();
-        invoice.update(invoiceFields(input));
+        var invoice = Invoice.manual();
+        applyChanges(invoice, input);
         invoices.save(invoice);
         if (file != null) queries.replaceFile(invoice.id(), file);
         flow.afterCommit(invoice, "SAVED");
@@ -104,17 +101,38 @@ public class InvoiceService {
             throw new InvalidInvoice("fileAction");
         }
         var invoice = locked(id);
-        boolean firstSave = invoice.status() == Invoice.Status.TO_REVIEW;
-        categories.validateSelection(input.categories());
-        invoice.update(invoiceFields(input));
+        boolean firstSave = invoice.lastSavedAt() == null;
+        applyChanges(invoice, input);
         if (action != KEEP) queries.replaceFile(id, file);
         flow.afterCommit(invoice, firstSave ? "SAVED" : "EDITED");
     }
 
+    private void applyChanges(Invoice invoice, InvoiceInput input) {
+        boolean accepting = input.action() == ACCEPT;
+        validate(input, accepting || invoice.status() == Invoice.Status.ACCEPTED);
+        boolean fileChanged = input.fileAction() == REPLACE || input.fileAction() == REMOVE;
+        invoice.update(invoiceFields(input), fileChanged);
+        if (accepting) invoice.accept();
+    }
+
+    private void validate(InvoiceInput input, boolean complete) {
+        var violations = validator.validate(input, complete ? InvoiceInput.Complete.class : Default.class);
+        if (!violations.isEmpty()) {
+            throw new InvalidInvoice(violations.iterator().next().getPropertyPath().toString());
+        }
+        if (input.categories() != null && !input.categories().isEmpty()) {
+            categories.validateSelection(input.categories());
+        }
+    }
+
     private static InvoiceFields invoiceFields(InvoiceInput input) {
-        return new InvoiceFields(
-                input.issueDate(), new BigDecimal(input.total()), input.issuer(), input.taxId(),
-                input.number(), input.description(), Set.copyOf(input.categories()), input.extractText());
+        var total = input.total() == null ? null : new BigDecimal(input.total());
+        var selected = input.categories() == null ? Set.<String>of() : Set.copyOf(input.categories());
+        String description = input.description();
+        String text = input.extractText();
+        return new InvoiceFields(input.issueDate(), total, input.issuer(), input.taxId(), input.number(),
+                description == null || description.isBlank() ? null : description.strip(), selected,
+                text == null || text.isBlank() ? null : text);
     }
 
     private Invoice locked(long id) {

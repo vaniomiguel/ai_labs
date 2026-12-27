@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 
 const invoices = '/api/invoices';
 const fields = {
-  issueDate: '2026-10-10', issuer: 'Teste de formatos', description: 'Exemplo',
+  action: 'SAVE', issueDate: '2026-10-10', issuer: 'Teste de formatos', description: 'Exemplo',
   total: '12.30', extractText: 'Parcial', categories: ['622']
 };
 

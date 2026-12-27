@@ -28,8 +28,7 @@ public class InvoiceQueries {
                 select i.id, issue_date, total, issuer, number, a.filename, i.status, i.last_saved_at, i.processing_error,
                        array(select code from invoice_category where invoice_id = i.id order by code) as codes
                 from invoice i left join attachment a on a.invoice_id = i.id
-                where not ? or i.status in ('WAITING', 'PROCESSING')
-                   or (i.status = 'TO_REVIEW' and i.processing_error is not null)
+                where not ? or i.status <> 'ACCEPTED'
                 order by created_at desc, i.id desc limit ? offset ?
                 """).params(pending, PAGE_SIZE + 1, (long) page * PAGE_SIZE)
                 .query(this::summary).list();

@@ -1,7 +1,7 @@
 export const totalPattern = /^(?!0+(?:[.,]0+)?$)\d{1,17}(?:[.,]\d{1,2})?$/;
 export const taxIdPattern = /^[\p{L}\p{N}]*$/u;
 
-export type Status = 'WAITING' | 'PROCESSING' | 'TO_REVIEW' | 'SAVED';
+export type Status = 'WAITING' | 'PROCESSING' | 'TO_REVIEW' | 'ACCEPTED';
 
 export function isPending(status: Status) {
   return status === 'WAITING' || status === 'PROCESSING';
@@ -28,5 +28,6 @@ export interface Details extends Summary {
   extractText: string | null;
   file: { filename: string; mediaType: string; sizeBytes: number } | null;
 }
-export type Entry = Omit<Details, 'suggestions' | 'id' | 'file' | 'status' | 'processingError' | 'lastSavedAt'>;
+export type InvoiceAction = 'SAVE' | 'ACCEPT';
+export type Entry = { action: InvoiceAction } & Omit<Details, 'suggestions' | 'id' | 'file' | 'status' | 'processingError' | 'lastSavedAt'>;
 export type Mode = 'manual' | 'edit';

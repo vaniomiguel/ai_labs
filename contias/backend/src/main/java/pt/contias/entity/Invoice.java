@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import pt.contias.domain.InvoiceFields;
 import pt.contias.exception.InvalidInvoice;
@@ -14,7 +15,7 @@ import pt.contias.exception.PendingInvoice;
 
 @Entity
 public class Invoice {
-    public enum Status { WAITING, PROCESSING, TO_REVIEW, SAVED }
+    public enum Status { WAITING, PROCESSING, TO_REVIEW, ACCEPTED }
     public enum ProcessingError { OCR, AI, PROCESSING }
 
 
@@ -73,24 +74,31 @@ public class Invoice {
 
     public void accept() {
         if (status != Status.TO_REVIEW) throw new InvalidInvoice("status");
-        markSaved();
-    }
-
-    private void markSaved() {
-        status = Status.SAVED;
-        processingError = null;
         lastSavedAt = Instant.now();
+        status = Status.ACCEPTED;
+        processingError = null;
         suggestions.clear();
     }
 
-    public void update(InvoiceFields fields) {
-        markSaved();
+    public static Invoice manual() {
+        var invoice = new Invoice();
+        invoice.status = Status.TO_REVIEW;
+        return invoice;
+    }
+
+    public void update(InvoiceFields fields, boolean fileChanged) {
+        accessible();
+        if (fileChanged || !Objects.equals(extractText, fields.extractText())) {
+            suggestions.clear();
+        }
+        if (fileChanged) processingError = null;
+        lastSavedAt = Instant.now();
         issueDate = fields.issueDate();
         total = fields.total();
         issuer = fields.issuer().strip();
         taxId = fields.taxId();
         number = fields.number();
-        description = fields.description().strip();
+        description = fields.description();
         extractText = fields.extractText();
         categories.clear();
         categories.addAll(fields.categories());

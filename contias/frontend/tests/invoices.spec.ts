@@ -19,8 +19,8 @@ async function fillInvoice(page: Page, issuer: string) {
   await page.getByLabel('6243 · Água').check();
 }
 
-async function save(page: Page, issuer: string) {
-  await page.getByRole('button', { name: 'Guardar fatura' }).click();
+async function submitInvoice(page: Page, issuer: string, action: 'Guardar' | 'Aceitar') {
+  await page.getByRole('button', { name: action }).click();
   await expect(page.getByRole('heading', { name: issuer })).toBeVisible();
   await expect(page.getByText('19/01/2040')).toBeVisible();
   await expect(page.getByRole('heading', { name: /123,45/ })).toBeVisible();
@@ -37,9 +37,9 @@ async function confirmDeletion(page: Page, issuer: string) {
   await expect(page.getByText(issuer)).toHaveCount(0);
 }
 
-test('only highlights fields after leaving them and requires a category to save', async ({ page }) => {
+test('only highlights fields after leaving them and requires a category to accept', async ({ page }) => {
   await page.goto('/#/registar');
-  const submit = page.getByRole('button', { name: 'Guardar fatura' });
+  const submit = page.getByRole('button', { name: 'Aceitar' });
   const issuer = page.getByLabel('Nome do emitente');
   const issuerError = page.getByText('Indique o nome do emitente.');
   await expect(submit).toBeDisabled();
@@ -69,6 +69,50 @@ test('only highlights fields after leaving them and requires a category to save'
   await expect(submit).toBeDisabled();
 });
 
+test('saves incomplete and complete reviews until accepting the latest edits', async ({ page }) => {
+  const issuer = 'Revisão ' + Date.now();
+  const save = page.getByRole('button', { name: 'Guardar' });
+  const accept = page.getByRole('button', { name: 'Aceitar' });
+  await page.goto('/#/registar');
+  await expect(save).toBeDisabled();
+  await page.getByLabel('Nome do emitente').fill(issuer);
+  await expect(accept).toBeDisabled();
+  await page.getByLabel('Valor total').fill('0');
+  await expect(save).toBeDisabled();
+  await page.getByLabel('Valor total').clear();
+  await save.click();
+  await expect(page.getByText('Por rever')).toBeVisible();
+  await page.getByText('Voltar às faturas').click();
+  await page.getByText('Pendentes', { exact: true }).click();
+  const row = page.locator('.row').filter({ hasText: issuer });
+  await row.click();
+  await page.getByText('Rever fatura').click();
+  await fillInvoice(page, issuer);
+  await expect(accept).toBeEnabled();
+  await page.getByLabel('Nome do emitente').press('Enter');
+  await expect(page.getByText('Por rever')).toBeVisible();
+  await page.getByText('Rever fatura').click();
+  await page.getByLabel('Valor total').fill('74,10');
+  await accept.click();
+  await expect(page.getByText('Aceite')).toBeVisible();
+  await expect(page.getByRole('heading', { name: /74,10/ })).toBeVisible();
+  await page.getByText('Editar fatura').click();
+  await expect(accept).toHaveCount(0);
+  await page.getByLabel('Data de emissão').clear();
+  await expect(save).toBeDisabled();
+  await page.getByLabel('Data de emissão').fill('2040-01-20');
+  await save.click();
+  await expect(page.getByText('20/01/2040')).toBeVisible();
+  await page.getByText('Voltar às faturas').click();
+  await page.getByText('Pendentes', { exact: true }).click();
+  await expect(page.locator('.ledger')).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.getByText('Todas', { exact: true }).click();
+  await expect(row).toContainText('Aceite');
+  await row.click();
+  await confirmDeletion(page, issuer);
+});
+
 test('manual entry permits an attachment without text', async ({ page }) => {
   const issuer = 'Teste manual ' + Date.now();
   await page.goto('/');
@@ -76,10 +120,10 @@ test('manual entry permits an attachment without text', async ({ page }) => {
   await fillInvoice(page, issuer);
   await page.getByLabel('Identificação fiscal').fill('IE00123A');
   await page.locator('[type=file]').setInputFiles(png);
-  await save(page, issuer);
+  await submitInvoice(page, issuer, 'Aceitar');
   await page.getByText('Voltar às faturas').click();
   const row = page.locator('.row').filter({ hasText: issuer });
-  await expect(row).toContainText('Guardada');
+  await expect(row).toContainText('Aceite');
   await expect(row.locator('.saved')).toContainText(/\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/);
   await row.click();
   await page.reload();
@@ -122,9 +166,15 @@ test('upload requires a file but allows missing text after OCR fails', async ({ 
   await row.click();
   await page.getByText('Rever fatura').click();
   await expect(page.getByLabel('Valor total')).toHaveValue('');
-  await expect(page.getByText('Guardar fatura')).toBeDisabled();
+  const save = page.getByRole('button', { name: 'Guardar' });
+  await expect(save).toBeDisabled();
+  await page.getByLabel('Nome do emitente').fill(issuer);
+  await save.click();
+  await expect(page.getByText('Por rever')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible();
+  await page.getByText('Rever fatura').click();
   await fillInvoice(page, issuer);
-  await save(page, issuer);
+  await submitInvoice(page, issuer, 'Aceitar');
   await expect(page.getByText('Tentar novamente')).toHaveCount(0);
   await page.getByText('Editar fatura').click();
   await stubCategorySuggestions(page);
@@ -133,7 +183,7 @@ test('upload requires a file but allows missing text after OCR fails', async ({ 
   await expect(page.getByLabel('Texto extraído')).toHaveValue('Recuperado');
   await page.getByText('Remover ficheiro').click();
   await page.getByLabel('Texto extraído').clear();
-  await save(page, issuer);
+  await submitInvoice(page, issuer, 'Guardar');
   await expect(page.getByText('Sem ficheiro')).toBeVisible();
   await confirmDeletion(page, issuer);
 });
@@ -196,10 +246,8 @@ test('pending rows stay locked and refresh until ready for review', async ({ pag
   const processing = { id: 1, filename: 'a.pdf', status: 'PROCESSING', categories: [] };
   let finished = false;
   await page.route('**/api/invoices?*', route => {
-    const pending = new URL(route.request().url()).searchParams.get('pending') === 'true';
     const review = { ...processing, status: 'TO_REVIEW', issuer: 'Loja' };
-    const items = finished ? [waiting] : [waiting, processing];
-    if (finished && !pending) items.push(review);
+    const items = [waiting, finished ? review : processing];
     return route.fulfill({ json: { items, more: false } });
   });
   await page.goto('/');
@@ -213,7 +261,7 @@ test('pending rows stay locked and refresh until ready for review', async ({ pag
   await page.getByText('Pendentes', { exact: true }).click();
   await expect(page.getByText('a.pdf')).toBeVisible();
   finished = true;
-  await expect(page.getByText('a.pdf')).toHaveCount(0, { timeout: 8000 });
+  await expect(page.locator('.row[href]')).toContainText('Por rever', { timeout: 8000 });
   await page.getByText('Todas', { exact: true }).click();
   await expect(page.locator('.row[href]')).toContainText('Por rever');
 });
@@ -227,16 +275,16 @@ test('accepts a complete review in place and can retry a failed request', async 
   const endpoint = '**/api/invoices/123/accept';
   await page.route(endpoint, route => {
     expect(route.request().method()).toBe('POST');
-    return route.fulfill({ json: { ...invoice, status: 'SAVED' } });
+    return route.fulfill({ json: { ...invoice, status: 'ACCEPTED' } });
   });
   await page.route(endpoint, route => route.fulfill({ status: 500 }), { times: 1 });
   await page.goto('/#/faturas/123');
-  const accept = page.getByRole('button', { name: 'Aceitar fatura' });
+  const accept = page.getByRole('button', { name: 'Aceitar' });
   await accept.click();
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.getByText('Por rever')).toBeVisible();
   await accept.click();
-  await expect(page.getByText('Guardada')).toBeVisible();
+  await expect(page.getByText('Aceite')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(accept).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Editar fatura' })).toBeVisible();
@@ -251,7 +299,7 @@ test('review opens with editable suggestions and requires a category', async ({ 
     categories: [], file: { filename: 'fatura.pdf' }
   } }));
   await page.goto('/#/faturas/123');
-  await expect(page.getByRole('button', { name: 'Aceitar fatura' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Aceitar' })).toBeDisabled();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.getByRole('link', { name: 'Rever fatura' }).click();
   const issuer = page.getByLabel('Nome do emitente');
@@ -262,11 +310,12 @@ test('review opens with editable suggestions and requires a category', async ({ 
   await expect(page.getByLabel('Data de emissão')).toHaveValue('2026-02-19');
   await expect(page.getByLabel('Valor total')).toHaveValue('12,30');
   await expect(page.getByLabel('Descrição')).toHaveValue('Luz');
-  await expect(page.getByText('Guardar fatura')).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Guardar' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Aceitar' })).toBeDisabled();
   await issuer.fill('Loja Lda');
   await page.getByRole('searchbox').fill('agua');
   await page.getByLabel('6243 · Água').check();
-  await expect(page.getByText('Guardar fatura')).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Aceitar' })).toBeEnabled();
 });
 
 test('manual attachment extraction reads JPEG and PNG', async ({ page }) => {
@@ -295,12 +344,12 @@ test('recognizes images and retries the saved attachment without overwriting cor
   await retry.click();
   await expect(retry).toBeEnabled();
   await expect(text).toHaveValue('Corrigido');
-  await save(page, issuer);
+  await submitInvoice(page, issuer, 'Aceitar');
   await page.getByText('Editar fatura').click();
   page.once('dialog', dialog => dialog.accept());
   await retry.click();
   await expect(text).toHaveValue(/12345[\s\S]*67890/);
-  await save(page, issuer);
+  await submitInvoice(page, issuer, 'Guardar');
   await confirmDeletion(page, issuer);
 });
 
@@ -316,7 +365,7 @@ test('blocks submission while extracting and ignores superseded requests', async
   await page.goto('/#/registar');
   await fillInvoice(page, 'Teste de troca');
   const picker = page.locator('[type=file]');
-  const submit = page.getByRole('button', { name: 'Guardar fatura' });
+  const submit = page.getByRole('button', { name: 'Guardar' });
   await picker.setInputFiles(png);
   await expect(page.getByRole('status')).toContainText('A extrair');
   await expect(submit).toBeDisabled();

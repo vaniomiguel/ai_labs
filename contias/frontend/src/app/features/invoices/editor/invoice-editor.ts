@@ -8,7 +8,7 @@ import { problem } from '../../../core/problem';
 import { copy } from '../../../core/pt-PT';
 import { CategoryApi, type Catalog, type Category } from '../../categories/category-api';
 import { CategoryPicker } from '../../categories/category-picker';
-import { taxIdPattern, totalPattern, type Details, type Mode } from '../invoice';
+import { taxIdPattern, totalPattern, type Details, type InvoiceAction, type Mode } from '../invoice';
 import { validateFile } from '../attachment';
 import { CategoryReview } from './category-review';
 import { ExtractionPreview } from './extraction-preview';
@@ -45,6 +45,7 @@ export class InvoiceEditor {
   readonly preview = inject(ExtractionPreview);
   readonly error = signal('');
   catalog: Category[] = [];
+  accepted = false;
   id = 0;
   limit = 0;
   original = '';
@@ -73,6 +74,7 @@ export class InvoiceEditor {
   }
 
   private initialize(catalog: Catalog, invoice: Details | null) {
+    this.accepted = invoice?.status === 'ACCEPTED';
     this.limit = catalog.maxFileBytes;
     this.catalog = catalog.categories;
     this.file = null;
@@ -116,17 +118,31 @@ export class InvoiceEditor {
     this.file = null;
   }
 
-  get canSave() {
-    return this.form.valid && !this.fileError && !this.busy() && !this.preview.loading();
+  private get canSubmit() {
+    return this.ready() && !this.fileError && !this.busy() && !this.preview.loading();
   }
 
-  save() {
-    if (!this.canSave) return;
+  get canSave() {
+    if (this.accepted) return this.canSubmit && this.form.valid;
+    const { issuer, taxId, total } = this.fields;
+    return this.canSubmit && issuer.valid && taxId.valid && !total.hasError('pattern');
+  }
+
+  get canAccept() {
+    return !this.accepted && this.canSubmit && this.form.valid;
+  }
+
+  save(action: InvoiceAction) {
+    if (action === 'ACCEPT' ? !this.canAccept : !this.canSave) return;
     this.review.cancel();
     this.busy.set(true);
     this.error.set('');
     const values = this.form.getRawValue();
-    const entry = { ...values, total: values.total.replace(',', '.') };
+    const entry = {
+      ...values, action,
+      issueDate: values.issueDate || null,
+      total: values.total.replace(',', '.') || null
+    };
     this.api.save(entry, this.file, this.mode, this.id, this.remove)
       .pipe(takeUntilDestroyed(this.destroy)).subscribe({
         next: result => void this.router.navigate(['/faturas', result?.id ?? this.id]),

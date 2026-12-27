@@ -28,8 +28,8 @@ test('alternatives need review and accepted text fills multiple categories', asy
     return route.fulfill({ json: { matches, alternatives } });
   });
   await openDraft(page);
-  const save = page.getByRole('button', { name: 'Guardar fatura' });
-  await expect(save).toBeDisabled();
+  const accept = page.getByRole('button', { name: 'Aceitar' });
+  await expect(accept).toBeDisabled();
   await extract(page, false);
   await expect(page.getByRole('button', { name: 'Extrair texto' })).toBeEnabled();
   await extract(page);
@@ -37,7 +37,7 @@ test('alternatives need review and accepted text fills multiple categories', asy
   expect(calls).toBe(1);
   await page.getByRole('button', { name: /Adicionar 6233/ }).click();
   await expect(page.locator('.chips button')).toHaveCount(3);
-  await expect(save).toBeEnabled();
+  await expect(accept).toBeEnabled();
   await expect(page.getByLabel('Nome do emitente')).toHaveValue('Loja');
 });
 

@@ -1,8 +1,8 @@
 <a routerLink="/" class="back">← {{ t.back }}</a>
-<div class="top"><h1>{{ t[mode] }}</h1><small>{{ t.required }}</small></div>
+<div class="top"><h1>{{ t[mode] }}</h1><small>{{ accepted ? t.required : t.reviewRequired }}</small></div>
 <input #picker hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.webp" (change)="choose(picker)">
 @if (ready()) {
-  <form [formGroup]="form" (ngSubmit)="save()">
+  <form [formGroup]="form" (ngSubmit)="save('SAVE')">
     <fieldset [disabled]="busy()">
       <section class="panel">
         <h2>{{ t.invoice }}</h2>
@@ -61,7 +61,11 @@
     @if (error()) { <p role="alert">{{ error() }}</p> }
     <div class="actions footer">
       <a class="button" [routerLink]="id ? ['/faturas', id] : ['/']">{{ t.cancel }}</a>
-      <button class="primary" [disabled]="!canSave">{{ busy() ? t.saving : t.save }}</button>
+      <button type="submit" [class.primary]="accepted" [disabled]="!canSave">{{ t.save }}</button>
+      @if (!accepted) {
+        <button type="button" class="primary" [disabled]="!canAccept" (click)="save('ACCEPT')">{{ t.accept }}</button>
+      }
+      @if (busy()) { <span role="status">{{ t.saving }}</span> }
     </div>
   </form>
 } @else if (error()) { <p role="alert">{{ error() }}</p> }

@@ -4,7 +4,7 @@ import type { Details } from '../src/app/features/invoices/invoice';
 const invoice: Details = {
   id: 102,
   issuer: 'Loja recuperada',
-  status: 'SAVED',
+  status: 'ACCEPTED',
   processingError: null,
   lastSavedAt: null,
   number: null,

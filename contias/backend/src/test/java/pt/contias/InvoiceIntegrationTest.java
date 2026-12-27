@@ -109,7 +109,7 @@ class InvoiceIntegrationTest {
 
     private static final PostgreSQLContainer DATABASE = new PostgreSQLContainer("postgres:17");
     private static final String VALID = """
-            {"issueDate":"2040-01-19","total":"0.01","issuer":"Loja","description":"Luz",
+            {"action":"ACCEPT","issueDate":"2040-01-19","total":"0.01","issuer":"Loja","description":"Luz",
              "categories":["6241","6243"],"taxId":"IE00123A"}
             """;
 
@@ -196,12 +196,12 @@ class InvoiceIntegrationTest {
         assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
         var input = entry("private issuer", InvoiceInput.FileAction.KEEP, "private text");
         service.edit(id, input, null);
-        service.edit(id, input, null);
+        service.edit(id, entry("private issuer", InvoiceInput.FileAction.KEEP, "private text", InvoiceInput.Action.SAVE), null);
 
         assertEquals(List.of("UPLOADED", "PROCESSING", "EXTRACTION_STARTED", "OCR_STARTED", "OCR_FINISHED",
                 "EXTRACTION_FINISHED", "AI_STARTED", "AI_FINISHED", "TO_REVIEW", "SAVED", "EDITED"), logs.events(id));
         assertEquals("invoice=" + id + " UPLOADED status=WAITING", logs.messages().getFirst());
-        assertEquals("invoice=" + id + " EDITED status=SAVED", logs.messages().getLast());
+        assertEquals("invoice=" + id + " EDITED status=ACCEPTED", logs.messages().getLast());
         assertFalse(logs.messages().toString().contains("private"));
     }
 
@@ -219,7 +219,7 @@ class InvoiceIntegrationTest {
         db.sql("insert into invoice_category values (?, '6241')").param(id).update();
 
         mvc.perform(post(url)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("SAVED"))
+                .andExpect(jsonPath("$.status").value("ACCEPTED"))
                 .andExpect(jsonPath("$.suggestions").isEmpty())
                 .andExpect(jsonPath("$.file.filename").value("review.pdf"));
         var saved = service.details(id);
@@ -240,7 +240,7 @@ class InvoiceIntegrationTest {
         when(autofill.review("text")).thenReturn(new AutofillResult(Map.of("issuer", "Loja", "total", "10.30"),
                 Map.of("6241", "text", "6243", "text"), Map.of("6233", "text")));
         worker().processNext();
-        assertTrue(service.list(0, true).items().isEmpty());
+        assertEquals(id, service.list(0, true).items().getFirst().id());
         var draft = service.details(id);
         assertEquals(Invoice.Status.TO_REVIEW, draft.status());
         assertNull(draft.lastSavedAt());
@@ -256,13 +256,29 @@ class InvoiceIntegrationTest {
         var edit = entry("Updated", InvoiceInput.FileAction.KEEP, "text");
         service.edit(id, edit, null);
         var saved = service.details(id);
-        assertEquals(Invoice.Status.SAVED, saved.status());
+        assertEquals(Invoice.Status.ACCEPTED, saved.status());
         assertNotNull(saved.lastSavedAt());
         assertTrue(saved.suggestions().isEmpty());
-        service.edit(id, edit, null);
+        service.edit(id, entry("Updated", InvoiceInput.FileAction.KEEP, "text", InvoiceInput.Action.SAVE), null);
         assertTrue(service.details(id).lastSavedAt().isAfter(saved.lastSavedAt()));
         assertEquals(List.of("UPLOADED", "UPDATE_FAILED", "PROCESSING", "AI_STARTED", "AI_FINISHED", "TO_REVIEW",
                 "UPDATE_FAILED", "SAVED", "EDITED"), logs.events(id));
+    }
+
+    @Test
+    void reviewEditsKeepSuggestionsOnlyWhileTheSourceIsUnchanged() throws Exception {
+        long id = upload("suggestions.pdf");
+        when(extraction.extract(any(), any())).thenReturn("text");
+        when(autofill.review("text")).thenReturn(new AutofillResult(Map.of(), Map.of(), Map.of("6243", "text")));
+        worker().processNext();
+        var keep = InvoiceInput.FileAction.KEEP;
+        var save = InvoiceInput.Action.SAVE;
+        assertThrows(InvalidInvoice.class, () -> service.edit(id, entry(" ", keep, "text", save), null));
+        service.edit(id, entry("Loja", keep, "text", save), null);
+        assertEquals(Map.of("6243", "text"), service.details(id).suggestions());
+        assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
+        service.edit(id, entry("Loja", keep, "corrected", save), null);
+        assertTrue(service.details(id).suggestions().isEmpty());
     }
 
     @Test
@@ -300,8 +316,10 @@ class InvoiceIntegrationTest {
             mvc.perform(get("/api/invoices").param("pending", String.valueOf(pending)))
                     .andExpect(jsonPath("$.items[0].processingError").value("AI"));
         }
-        db.sql("update invoice set issuer = 'Manual', total = 12 where id = ?").param(id).update();
-        db.sql("insert into invoice_category values (?, '6243')").param(id).update();
+        service.edit(id, new InvoiceInput(null, "12", "Manual", null, null, null, Set.of("6243"),
+                "text", InvoiceInput.FileAction.KEEP, InvoiceInput.Action.SAVE), null);
+        var savedAt = service.details(id).lastSavedAt();
+        assertNotNull(savedAt);
         mvc.perform(post(url + "/retry")).andExpect(status().isAccepted());
         mvc.perform(post(url + "/retry")).andExpect(status().isConflict());
         worker().processNext();
@@ -310,13 +328,14 @@ class InvoiceIntegrationTest {
         worker().processNext();
         verify(extraction, times(1)).extract(any(), any());
         var review = service.details(id);
+        assertEquals(savedAt, review.lastSavedAt());
         assertEquals("Manual", review.issuer());
         assertEquals("12.00", review.total());
         assertEquals("FT 12", review.number());
         assertEquals(Set.of("6243"), review.categories());
         assertEquals(Map.of("6241", "text"), review.suggestions());
         assertNull(review.processingError());
-        assertTrue(service.list(0, true).items().isEmpty());
+        assertEquals(id, service.list(0, true).items().getFirst().id());
         mvc.perform(post(url + "/retry")).andExpect(status().isBadRequest());
     }
 
@@ -379,7 +398,7 @@ class InvoiceIntegrationTest {
         assertEquals(Invoice.ProcessingError.PROCESSING, service.details(first).processingError());
         worker().processNext();
         assertEquals("text", service.details(second).extractText());
-        assertEquals(first, service.list(0, true).items().getFirst().id());
+        assertEquals(first, service.list(0, true).items().getLast().id());
     }
 
     @Test
@@ -418,7 +437,7 @@ class InvoiceIntegrationTest {
         verify(extraction, times(2)).extract(argThat(file -> file.filename().equals("a.pdf")), any());
         worker().processNext();
         assertEquals("c.pdf", service.list(0, true).items().getFirst().filename());
-        assertEquals(1, service.list(0, true).items().size());
+        assertEquals(3, service.list(0, true).items().size());
     }
 
     private MockMultipartFile fields(String json) {
@@ -443,6 +462,56 @@ class InvoiceIntegrationTest {
         reject(VALID.replace("Luz", " "));
         reject(VALID.replace("6243", "624"));
         reject(VALID.replace("6243", "not-a-code"));
+    }
+
+    @Test
+    void savesPartialAndCompleteReviewsUntilExplicitAcceptance() throws Exception {
+        reject("""
+                {"action":"SAVE","issuer":"   "}
+                """);
+        reject("""
+                {"action":"SAVE","issuer":"Loja","total":"0"}
+                """);
+        var partial = """
+                {"action":"SAVE","issuer":"Loja"}
+                """;
+        mvc.perform(multipart("/api/invoices").file(fields(partial))).andExpect(status().isCreated());
+        long id = service.list(0, true).items().getFirst().id();
+        var draft = service.details(id);
+        assertEquals(Invoice.Status.TO_REVIEW, draft.status());
+        assertNotNull(draft.lastSavedAt());
+        assertNull(draft.total());
+        assertTrue(draft.categories().isEmpty());
+        String url = "/api/invoices/" + id;
+        String edit = VALID.replaceFirst("}", ",\"fileAction\":\"KEEP\"}");
+        mvc.perform(multipart(HttpMethod.PUT, url).file(fields(edit.replace("ACCEPT", "SAVE"))))
+                .andExpect(status().isNoContent());
+        assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
+        assertTrue(service.details(id).lastSavedAt().isAfter(draft.lastSavedAt()));
+        mvc.perform(multipart(HttpMethod.PUT, url).file(fields(edit.replace("Loja", "Updated"))))
+                .andExpect(status().isNoContent());
+        var accepted = service.details(id);
+        assertEquals("Updated", accepted.issuer());
+        assertEquals(Invoice.Status.ACCEPTED, accepted.status());
+        assertTrue(service.list(0, true).items().isEmpty());
+        String stale = partial.replaceFirst("}", ",\"fileAction\":\"KEEP\"}");
+        mvc.perform(multipart(HttpMethod.PUT, url).file(fields(stale))).andExpect(status().isBadRequest());
+        assertEquals(accepted, service.details(id));
+    }
+
+    @Test
+    void rejectsIncompleteAcceptanceWithoutReplacingTheOriginal() throws Exception {
+        var file = new Document("original.pdf", "application/pdf", new byte[]{1, 2});
+        long id = service.create(entry("Loja", null, null, InvoiceInput.Action.SAVE), file);
+        var original = service.details(id);
+        var replacement = new MockMultipartFile("file", "new.pdf", "application/pdf", TestDocuments.pdf(false));
+        var input = """
+                {"issuer":"Changed","action":"ACCEPT","fileAction":"REPLACE"}
+                """;
+        mvc.perform(multipart(HttpMethod.PUT, "/api/invoices/" + id).file(fields(input)).file(replacement))
+                .andExpect(status().isBadRequest());
+        assertEquals(original, service.details(id));
+        assertArrayEquals(file.content(), service.file(id).content());
     }
 
     @Test
@@ -482,7 +551,11 @@ class InvoiceIntegrationTest {
     }
 
     private InvoiceInput entry(String issuer, InvoiceInput.FileAction action, String text) {
-        return new InvoiceInput(LocalDate.now(), "1.00", issuer, null, null, "Luz", Set.of("6241"), text, action);
+        return entry(issuer, action, text, InvoiceInput.Action.ACCEPT);
+    }
+
+    private InvoiceInput entry(String issuer, InvoiceInput.FileAction file, String text, InvoiceInput.Action action) {
+        return new InvoiceInput(LocalDate.now(), "1.00", issuer, null, null, "Luz", Set.of("6241"), text, file, action);
     }
 
     @Test
@@ -498,7 +571,7 @@ class InvoiceIntegrationTest {
         mvc.perform(multipart("/api/invoices").file(fields(input)).file(file))
                 .andExpect(status().isCreated());
         long id = service.list(0, false).items().getFirst().id();
-        service.edit(id, entry("Novo", InvoiceInput.FileAction.KEEP, null), null);
+        service.edit(id, entry("Novo", InvoiceInput.FileAction.KEEP, null, InvoiceInput.Action.SAVE), null);
         assertArrayEquals(buffer.toByteArray(), service.file(id).content());
         assertEquals("Novo", service.details(id).issuer());
         assertNull(service.details(id).extractText());
@@ -508,7 +581,7 @@ class InvoiceIntegrationTest {
     void uploadAllowsMissingTextAndReplacesAtomically() throws Exception {
         var file = new Document("original.pdf", "application/pdf", new byte[]{1, 2});
         long id = service.create(entry("Loja", null, null), file);
-        var replacement = entry("Changed", InvoiceInput.FileAction.REPLACE, null);
+        var replacement = entry("Changed", InvoiceInput.FileAction.REPLACE, null, InvoiceInput.Action.SAVE);
         var bad = new Document(null, "application/pdf", new byte[]{3});
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
                 () -> service.edit(id, replacement, bad));
