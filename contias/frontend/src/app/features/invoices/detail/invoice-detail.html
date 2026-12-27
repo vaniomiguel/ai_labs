@@ -31,8 +31,16 @@
           <a class="back" [href]="'/api/invoices/' + i.id + '/file'" download>{{ t.download }} · {{ i.file.filename }}</a>
         } @else { {{ t.none }} }
       </dd></div>
-      <div class="full"><dt>{{ t.fields.extractText }}</dt><dd>{{ i.extractText || '—' }}</dd></div>
+      @if (!i.extractText) {
+        <div class="full"><dt>{{ t.fields.extractText }}</dt><dd>—</dd></div>
+      }
     </dl>
+    @if (i.extractText) {
+      <details class="extracted-text">
+        <summary>{{ t.fields.extractText }}</summary>
+        <div>{{ i.extractText }}</div>
+      </details>
+    }
   </article>
   <dialog #confirmation aria-labelledby="delete-title">
     <h2 id="delete-title">{{ t.confirm }}</h2>

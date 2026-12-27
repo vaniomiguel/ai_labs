@@ -119,6 +119,8 @@ fieldset > app-category-picker { display: block; margin-block: 18px; }
 fieldset { padding: 0; border: 0; min-width: 0; }
 label, dt, strong { font-size: 14px; font-weight: 600; }
 dd { margin-block-start: 5px; white-space: pre-wrap; }
+.extracted-text { margin-block-start: 19px; }
+.extracted-text > div { padding: 0 12px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 input:not([type=checkbox],[hidden]), textarea {
   display: block;
   width: 100%;
