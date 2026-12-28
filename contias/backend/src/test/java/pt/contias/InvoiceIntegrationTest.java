@@ -191,7 +191,8 @@ class InvoiceIntegrationTest {
         var document = new Document("private.pdf", "application/pdf", TestDocuments.pdf(true));
         long id = service.enqueue(document);
         var reader = new InvoiceExtraction(image -> "private scan");
-        when(autofill.review(anyString())).thenReturn(new AutofillResult(Map.of("issuer", "private issuer"), Map.of(), Map.of()));
+        when(autofill.review(anyString(), eq("private.pdf")))
+                .thenReturn(new AutofillResult(Map.of("issuer", "private issuer"), Map.of(), Map.of()));
         worker(reader).processNext();
         assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
         var input = entry("private issuer", InvoiceInput.FileAction.KEEP, "private text");
@@ -212,7 +213,7 @@ class InvoiceIntegrationTest {
         mvc.perform(post(url)).andExpect(status().isConflict());
         when(extraction.extract(any(), any())).thenReturn("text");
         var fields = Map.of("issuer", "Loja", "total", "10.30", "issueDate", "2026-02-19", "description", "Luz");
-        when(autofill.review("text")).thenReturn(new AutofillResult(fields, Map.of(), Map.of("6243", "text")));
+        when(autofill.review("text", "review.pdf")).thenReturn(new AutofillResult(fields, Map.of(), Map.of("6243", "text")));
         worker().processNext();
         mvc.perform(post(url)).andExpect(status().isBadRequest());
         assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
@@ -237,7 +238,7 @@ class InvoiceIntegrationTest {
         long id = upload("a.pdf");
         assertRestricted(id);
         when(extraction.extract(any(), any())).thenReturn("text");
-        when(autofill.review("text")).thenReturn(new AutofillResult(Map.of("issuer", "Loja", "total", "10.30"),
+        when(autofill.review("text", "a.pdf")).thenReturn(new AutofillResult(Map.of("issuer", "Loja", "total", "10.30"),
                 Map.of("6241", "text", "6243", "text"), Map.of("6233", "text")));
         worker().processNext();
         assertEquals(id, service.list(0, true).items().getFirst().id());
@@ -269,7 +270,7 @@ class InvoiceIntegrationTest {
     void reviewEditsKeepSuggestionsOnlyWhileTheSourceIsUnchanged() throws Exception {
         long id = upload("suggestions.pdf");
         when(extraction.extract(any(), any())).thenReturn("text");
-        when(autofill.review("text")).thenReturn(new AutofillResult(Map.of(), Map.of(), Map.of("6243", "text")));
+        when(autofill.review("text", "suggestions.pdf")).thenReturn(new AutofillResult(Map.of(), Map.of(), Map.of("6243", "text")));
         worker().processNext();
         var keep = InvoiceInput.FileAction.KEEP;
         var save = InvoiceInput.Action.SAVE;
@@ -286,9 +287,11 @@ class InvoiceIntegrationTest {
         long first = upload("a.pdf");
         long second = upload("b.pdf");
         when(extraction.extract(any(), any())).thenThrow(new ExtractionFailed("OCR")).thenReturn("OCR text");
-        when(autofill.review("OCR text")).thenThrow(new ExtractionFailed("AI"));
+        when(autofill.review("", "a.pdf")).thenThrow(new ExtractionFailed("AI"));
+        when(autofill.review("OCR text", "b.pdf")).thenThrow(new ExtractionFailed("AI"));
         worker().processNext();
-        verifyNoInteractions(autofill);
+        verify(autofill).review("", "a.pdf");
+        assertEquals(Invoice.ProcessingError.OCR, service.details(first).processingError());
         assertNull(service.details(first).total());
         assertEquals(Invoice.Status.TO_REVIEW, service.details(first).status());
         assertEquals(second, service.list(0, true).items().getFirst().id());
@@ -297,8 +300,39 @@ class InvoiceIntegrationTest {
         assertEquals(Invoice.Status.TO_REVIEW, service.details(second).status());
         assertNull(service.details(second).issuer());
         assertEquals("b.pdf", service.file(second).filename());
-        assertTrue(logs.events(first).contains("AI_SKIPPED"));
+        assertTrue(logs.events(first).contains("AI_FAILED"));
         assertTrue(logs.events(second).contains("AI_FAILED"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void preservesFilenameSuggestionsWhenRetryRecoversText(boolean failed) throws Exception {
+        String filename = "20261215_EDP_Eletricidade.pdf";
+        long id = upload(filename);
+        var ocr = when(extraction.extract(any(), any()));
+        if (failed) ocr.thenThrow(new ExtractionFailed("OCR")).thenReturn("recovered");
+        else ocr.thenReturn("", "recovered");
+        var hints = Map.of("issueDate", "2026-12-15", "description", "Eletricidade");
+        when(autofill.review("", filename)).thenReturn(new AutofillResult(hints, Map.of(), Map.of()));
+        var recovered = Map.of("issueDate", "2026-12-14", "description", "Luz", "issuer", "Loja");
+        when(autofill.review("recovered", filename)).thenReturn(new AutofillResult(recovered, Map.of(), Map.of()));
+
+        worker().processNext();
+        var draft = service.details(id);
+        assertEquals(Invoice.ProcessingError.OCR, draft.processingError());
+        assertTrue(draft.extractText() == null || draft.extractText().isBlank());
+        assertEquals(LocalDate.of(2026, 12, 15), draft.issueDate());
+        assertEquals("Eletricidade", draft.description());
+        service.retry(id);
+        worker().processNext();
+        var retry = service.details(id);
+        assertNull(retry.processingError());
+        assertEquals("Loja", retry.issuer());
+        assertEquals(draft.issueDate(), retry.issueDate());
+        assertEquals(draft.description(), retry.description());
+        verify(autofill).review("", filename);
+        verify(autofill).review("recovered", filename);
+        verifyNoMoreInteractions(autofill);
     }
 
     @Test
@@ -306,7 +340,7 @@ class InvoiceIntegrationTest {
         long id = upload("ai.pdf");
         String url = "/api/invoices/" + id;
         when(extraction.extract(any(), any())).thenReturn("text");
-        when(autofill.review("text")).thenThrow(new ExtractionFailed("offline"))
+        when(autofill.review("text", "ai.pdf")).thenThrow(new ExtractionFailed("offline"))
                 .thenThrow(new ExtractionFailed("offline"))
                 .thenReturn(new AutofillResult(Map.of("issuer", "Other", "total", "5.00", "number", "FT 12"),
                         Map.of("6241", "text"), Map.of()));
@@ -343,7 +377,8 @@ class InvoiceIntegrationTest {
     void retriesOcrBeforeAiAndClearsWarningOnManualSave() throws Exception {
         long id = upload("ocr.pdf");
         when(extraction.extract(any(), any())).thenThrow(new ExtractionFailed("OCR")).thenReturn("text");
-        when(autofill.review("text")).thenThrow(new ExtractionFailed("offline"));
+        when(autofill.review("", "ocr.pdf")).thenReturn(AutofillResult.EMPTY);
+        when(autofill.review("text", "ocr.pdf")).thenThrow(new ExtractionFailed("offline"));
         worker().processNext();
         assertEquals(Invoice.ProcessingError.OCR, service.details(id).processingError());
         service.retry(id);
@@ -360,7 +395,7 @@ class InvoiceIntegrationTest {
     void failedSuggestionWriteRollsBackReviewAndSelections() throws Exception {
         long id = upload("rollback.pdf");
         when(extraction.extract(any(), any())).thenReturn("text");
-        when(autofill.review("text")).thenReturn(new AutofillResult(
+        when(autofill.review("text", "rollback.pdf")).thenReturn(new AutofillResult(
                 Map.of("issuer", "Loja"), Map.of("6241", "text"), Map.of("invalid", "text")));
         worker().processNext();
         var draft = service.details(id);
@@ -378,7 +413,7 @@ class InvoiceIntegrationTest {
             return "obsolete";
         });
 
-        when(autofill.review("obsolete")).thenReturn(new AutofillResult(
+        when(autofill.review("obsolete", "changed.pdf")).thenReturn(new AutofillResult(
                 Map.of(), Map.of("6241", "obsolete"), Map.of("6243", "obsolete")));
         worker().processNext();
 
@@ -390,7 +425,7 @@ class InvoiceIntegrationTest {
 
     @Test
     void unexpectedErrorReleasesNextInvoice() throws Exception {
-        when(autofill.review("text")).thenReturn(AutofillResult.EMPTY);
+        when(autofill.review("text", "next.pdf")).thenReturn(AutofillResult.EMPTY);
         long first = upload("broken.pdf");
         long second = upload("next.pdf");
         when(extraction.extract(any(), any())).thenThrow(new IllegalStateException()).thenReturn("text");
@@ -406,8 +441,8 @@ class InvoiceIntegrationTest {
         long first = upload("a.pdf");
         var started = new CountDownLatch(1);
         when(extraction.extract(any(), any())).thenAnswer(call -> call.getArgument(0, Document.class).filename());
-        when(autofill.review("b.pdf")).thenReturn(AutofillResult.EMPTY);
-        when(autofill.review("a.pdf")).thenAnswer(call -> {
+        when(autofill.review("b.pdf", "b.pdf")).thenReturn(AutofillResult.EMPTY);
+        when(autofill.review("a.pdf", "a.pdf")).thenAnswer(call -> {
             started.countDown();
             new CountDownLatch(1).await(15, TimeUnit.SECONDS);
             return AutofillResult.EMPTY;

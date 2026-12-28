@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
@@ -65,11 +66,15 @@ public class InvoiceFlowLog {
                 event("AI_SKIPPED reason=NO_TEXT");
                 return empty;
             }
-            if (key == null) return operation.apply(text);
+            return ai(() -> operation.apply(text));
+        }
+
+        public <T> T ai(Supplier<T> operation) {
+            if (key == null) return operation.get();
             event("AI_STARTED");
             long start = System.nanoTime();
             try {
-                var fields = operation.apply(text);
+                var fields = operation.get();
                 event("AI_FINISHED" + elapsed(start));
                 return fields;
             } catch (RuntimeException failure) {

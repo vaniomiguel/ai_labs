@@ -32,6 +32,69 @@ class InvoiceAutofillTest {
         var service = new InvoiceAutofill(prompt -> fail("Unexpected model call"), json, categories);
         assertTrue(service.suggest(null).isEmpty());
         assertTrue(service.suggest(" \n\t").isEmpty());
+        assertTrue(service.review(null, " ").fields().isEmpty());
+        assertTrue(service.categoriesOnly("").fields().isEmpty());
+    }
+
+    @Test
+    void sendsLiteralInputsTogetherAndChecksCategoriesAgainstTextAlone() throws IOException {
+        String text = "Água\n{filename} 14/12/2026";
+        String filename = "20261215_\"Eletricidade\"_{text extract}_%s.pdf";
+        when(categories.categories("")).thenReturn(List.of(new Category("624", "Energia", null),
+                new Category("6241", "Eletricidade", "624")));
+        String expected = resource("invoice-upload-user.txt")
+                .replace("{list of fields separated by comma}", "issuer, taxId, number, issueDate, total, description")
+                .formatted(json.writeValueAsString(text), json.writeValueAsString(filename));
+        var service = new InvoiceAutofill(prompt -> {
+            assertEquals(expected, prompt.getUserMessage().getText());
+            assertTrue(expected.indexOf("YYYYMMDD") >= 0);
+            assertTrue(expected.indexOf("DDMMYYYY") > expected.indexOf("YYYYMMDD"));
+            return response("""
+                    {"issueDate":"2026-12-14","description":"Água",
+                     "matches":[{"code":"6241","evidence":"Eletricidade"}]}
+                    """);
+        }, json, categories);
+        var result = service.review(text, filename);
+        assertEquals("2026-12-14", result.fields().get("issueDate"));
+        assertTrue(result.matches().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"20261215", "15122026"})
+    void filenameOnlyAllowsJustDateAndDescription(String date) throws IOException {
+        var service = new InvoiceAutofill(prompt -> {
+            assertTrue(prompt.getUserMessage().getText().contains(date + "_EDP_Eletricidade.pdf"));
+            return response("""
+                    {"issueDate":"2026-12-15","description":"Eletricidade","issuer":"EDP","total":12,
+                     "taxId":"123","number":"FT 1","matches":[{"code":"6241","evidence":"Eletricidade"}]}
+                    """);
+        }, json, categories);
+        var result = service.review("  ", date + "_EDP_Eletricidade.pdf");
+        assertEquals(Map.of("issueDate", "2026-12-15", "description", "Eletricidade"), result.fields());
+        assertTrue(result.matches().isEmpty());
+        assertTrue(result.alternatives().isEmpty());
+        verifyNoInteractions(categories);
+    }
+
+    @Test
+    void readsOnlyTheFinalAnswerAfterAModelDraft() throws IOException {
+        var service = new InvoiceAutofill(prompt -> response("""
+                {"issuer":"EDP"}
+                Draft
+                </think>
+
+                {"issueDate":"2026-12-15","description":"Eletricidade","matches":[],"alternatives":[]}
+                """), json, categories);
+        var result = service.review("FT 32", "15122026_EDP_Eletricidade.pdf");
+        assertEquals(Map.of("issueDate", "2026-12-15", "description", "Eletricidade"), result.fields());
+    }
+
+    @Test
+    void discardsInvalidFilenameDateAndUnrelatedFields() throws IOException {
+        var service = new InvoiceAutofill(prompt -> response("""
+                {"issueDate":"2026-02-30","issuer":"EDP"}
+                """), json, categories);
+        assertTrue(service.review(null, "20260230_EDP.pdf").fields().isEmpty());
     }
 
     @Test
@@ -112,7 +175,7 @@ class InvoiceAutofillTest {
         var service = new InvoiceAutofill(prompt -> response("""
                 {"issuer":"Loja","matches":false,"alternatives":[{"code":123}]}
                 """), json, categories);
-        var result = service.review("Loja");
+        var result = service.review("Loja", "a.pdf");
         assertEquals(Map.of("issuer", "Loja"), result.fields());
         assertTrue(result.matches().isEmpty());
         assertTrue(result.alternatives().isEmpty());

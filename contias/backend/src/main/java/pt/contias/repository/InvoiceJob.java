@@ -28,6 +28,11 @@ public final class InvoiceJob {
     public boolean retry() { return retry; }
     public String text() { return text; }
 
+    public String filename() {
+        return db.sql("select filename from attachment where invoice_id = ?")
+                .param(id).query(String.class).optional().orElse("");
+    }
+
     public Document file() {
         return new InvoiceQueries(db).file(id);
     }

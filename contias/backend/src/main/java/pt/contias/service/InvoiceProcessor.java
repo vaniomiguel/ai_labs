@@ -2,6 +2,7 @@ package pt.contias.service;
 
 import org.springframework.stereotype.Service;
 import pt.contias.domain.AutofillResult;
+import pt.contias.domain.Document;
 import pt.contias.entity.Invoice;
 import pt.contias.exception.ExtractionFailed;
 import pt.contias.logging.InvoiceFlowLog;
@@ -37,18 +38,37 @@ public class InvoiceProcessor {
 
     private void prepareReview(InvoiceJob job, InvoiceFlowLog.Trace trace) {
         String text = job.text();
-        Invoice.ProcessingError error = null;
+        String filename;
+        if (text == null || text.isBlank()) {
+            var file = job.file();
+            filename = file.filename();
+            text = extractText(file, trace);
+        } else {
+            filename = job.filename();
+        }
+        if (!Thread.currentThread().isInterrupted()) {
+            review(job, trace, text, filename);
+        } else {
+            trace.event("PROCESSING_INTERRUPTED status=PROCESSING");
+        }
+    }
+
+    private String extractText(Document file, InvoiceFlowLog.Trace trace) {
+        try {
+            String text = extraction.extract(file, trace);
+            return text == null ? "" : text.replace("\0", "");
+        } catch (ExtractionFailed failure) {
+            return "";
+        }
+    }
+
+    private void review(InvoiceJob job, InvoiceFlowLog.Trace trace, String text, String filename) {
+        Invoice.ProcessingError error = text.isBlank() ? Invoice.ProcessingError.OCR : null;
         AutofillResult result = AutofillResult.EMPTY;
         try {
-            if (text == null || text.isBlank()) {
-                var file = job.file();
-                text = extraction.extract(file, trace).replace("\0", "");
-            }
-            result = trace.ai(text, input -> TimedAutofill.run(() -> autofill.review(input)), AutofillResult.EMPTY);
+            result = trace.ai(() -> TimedAutofill.run(() -> autofill.review(text, filename)));
         } catch (ExtractionFailed failure) {
-            boolean noText = text == null || text.isBlank();
-            error = noText ? Invoice.ProcessingError.OCR : Invoice.ProcessingError.AI;
-            if (noText) trace.event("AI_SKIPPED reason=EXTRACTION_FAILED");
+            if (error == null) error = Invoice.ProcessingError.AI;
         }
         if (Thread.currentThread().isInterrupted()) {
             trace.event("PROCESSING_INTERRUPTED status=PROCESSING");
