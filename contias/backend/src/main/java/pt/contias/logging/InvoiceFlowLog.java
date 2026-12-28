@@ -21,21 +21,23 @@ public class InvoiceFlowLog {
     private static final Logger LOG = LoggerFactory.getLogger(InvoiceFlowLog.class);
     private static final Set<String> DEVELOPMENT = Set.of("local", "dev");
     private final boolean enabled;
+    private final boolean aiDebug;
 
     public InvoiceFlowLog(Environment environment) {
         var profiles = environment.getActiveProfiles();
         if (profiles.length == 0) profiles = environment.getDefaultProfiles();
         enabled = profiles.length > 0 && Arrays.stream(profiles).allMatch(DEVELOPMENT::contains);
+        aiDebug = enabled && environment.getProperty("contias.ai.debug-logs", Boolean.class, false);
     }
 
     public boolean enabled() { return enabled; }
 
     public Trace invoice(long id) {
-        return enabled ? new Trace("invoice=" + id) : Trace.OFF;
+        return enabled ? new Trace("invoice=" + id, aiDebug) : Trace.OFF;
     }
 
     public Trace request() {
-        return enabled ? new Trace("request=" + UUID.randomUUID()) : Trace.OFF;
+        return enabled ? new Trace("request=" + UUID.randomUUID(), aiDebug) : Trace.OFF;
     }
 
     public void afterCommit(Invoice invoice, String event) {
@@ -50,8 +52,8 @@ public class InvoiceFlowLog {
         });
     }
 
-    public record Trace(String key) {
-        public static final Trace OFF = new Trace(null);
+    public record Trace(String key, boolean aiDebug) {
+        public static final Trace OFF = new Trace(null, false);
 
         public void event(String message) {
             if (key != null) LOG.info("{} {}", key, message);

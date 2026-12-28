@@ -192,7 +192,7 @@ class InvoiceIntegrationTest {
         var document = new Document("private.pdf", "application/pdf", TestDocuments.pdf(true));
         long id = service.enqueue(document);
         var reader = new InvoiceExtraction(image -> "private scan");
-        when(autofill.review(anyString(), eq("private.pdf")))
+        when(autofill.review(anyString(), eq("private.pdf"), any()))
                 .thenReturn(new AutofillResult(Map.of("issuer", "private issuer"), Map.of(), Map.of()));
         worker(reader).processNext();
         assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
@@ -214,7 +214,7 @@ class InvoiceIntegrationTest {
         mvc.perform(post(url)).andExpect(status().isConflict());
         when(extraction.extractForUpload(any(), any())).thenReturn("text");
         var fields = Map.of("issuer", "Loja", "total", "10.30", "issueDate", "2026-02-19", "description", "Luz");
-        when(autofill.review("text", "review.pdf")).thenReturn(new AutofillResult(fields, Map.of(), Map.of("6243", "text")));
+        when(autofill.review(eq("text"), eq("review.pdf"), any())).thenReturn(new AutofillResult(fields, Map.of(), Map.of("6243", "text")));
         worker().processNext();
         mvc.perform(post(url)).andExpect(status().isBadRequest());
         assertEquals(Invoice.Status.TO_REVIEW, service.details(id).status());
@@ -239,7 +239,7 @@ class InvoiceIntegrationTest {
         long id = upload("a.pdf");
         assertRestricted(id);
         when(extraction.extractForUpload(any(), any())).thenReturn("text");
-        when(autofill.review("text", "a.pdf")).thenReturn(new AutofillResult(Map.of("issuer", "Loja", "total", "10.30"),
+        when(autofill.review(eq("text"), eq("a.pdf"), any())).thenReturn(new AutofillResult(Map.of("issuer", "Loja", "total", "10.30"),
                 Map.of("6241", "text", "6243", "text"), Map.of("6233", "text")));
         worker().processNext();
         assertEquals(id, service.list(0, true).items().getFirst().id());
@@ -271,7 +271,7 @@ class InvoiceIntegrationTest {
     void reviewEditsKeepSuggestionsOnlyWhileTheSourceIsUnchanged() throws Exception {
         long id = upload("suggestions.pdf");
         when(extraction.extractForUpload(any(), any())).thenReturn("text");
-        when(autofill.review("text", "suggestions.pdf")).thenReturn(new AutofillResult(Map.of(), Map.of(), Map.of("6243", "text")));
+        when(autofill.review(eq("text"), eq("suggestions.pdf"), any())).thenReturn(new AutofillResult(Map.of(), Map.of(), Map.of("6243", "text")));
         worker().processNext();
         var keep = InvoiceInput.FileAction.KEEP;
         var save = InvoiceInput.Action.SAVE;
@@ -289,7 +289,7 @@ class InvoiceIntegrationTest {
         long second = upload("b.pdf");
         when(extraction.extractForUpload(any(), any()))
                 .thenThrow(new ExtractionFailed(new java.util.concurrent.TimeoutException())).thenReturn("OCR text");
-        when(autofill.review("OCR text", "b.pdf")).thenThrow(new ExtractionFailed("AI"));
+        when(autofill.review(eq("OCR text"), eq("b.pdf"), any())).thenThrow(new ExtractionFailed("AI"));
         worker().processNext();
         verifyNoInteractions(autofill);
         assertEquals(Invoice.ProcessingError.OCR, service.details(first).processingError());
@@ -313,7 +313,7 @@ class InvoiceIntegrationTest {
         long id = upload(filename);
         when(extraction.extractForUpload(any(), any())).thenReturn(text);
         var hints = Map.of("issueDate", "2026-12-15", "description", "Eletricidade");
-        when(autofill.review(anyString(), eq(filename))).thenReturn(new AutofillResult(hints, Map.of(), Map.of()));
+        when(autofill.review(anyString(), eq(filename), any())).thenReturn(new AutofillResult(hints, Map.of(), Map.of()));
 
         worker().processNext();
         var draft = service.details(id);
@@ -323,7 +323,7 @@ class InvoiceIntegrationTest {
         assertEquals(LocalDate.of(2026, 12, 15), draft.issueDate());
         assertEquals("Eletricidade", draft.description());
         assertThrows(InvalidInvoice.class, () -> service.retry(id));
-        verify(autofill).review(anyString(), eq(filename));
+        verify(autofill).review(anyString(), eq(filename), any());
         verifyNoMoreInteractions(autofill);
     }
 
@@ -331,7 +331,7 @@ class InvoiceIntegrationTest {
     void filenameAnalysisFailureAllowsRetry() throws Exception {
         long id = upload("20261215_EDP.pdf");
         when(extraction.extractForUpload(any(), any())).thenReturn("");
-        when(autofill.review("", "20261215_EDP.pdf")).thenThrow(new ExtractionFailed("offline"));
+        when(autofill.review(eq(""), eq("20261215_EDP.pdf"), any())).thenThrow(new ExtractionFailed("offline"));
         worker().processNext();
         assertEquals(Invoice.ProcessingError.AI, service.details(id).processingError());
         service.retry(id);
@@ -343,7 +343,7 @@ class InvoiceIntegrationTest {
         long id = upload("ai.pdf");
         String url = "/api/invoices/" + id;
         when(extraction.extractForUpload(any(), any())).thenReturn("text");
-        when(autofill.review("text", "ai.pdf")).thenThrow(new ExtractionFailed("offline"))
+        when(autofill.review(eq("text"), eq("ai.pdf"), any())).thenThrow(new ExtractionFailed("offline"))
                 .thenThrow(new ExtractionFailed("offline"))
                 .thenReturn(new AutofillResult(Map.of("issuer", "Other", "total", "5.00", "number", "FT 12"),
                         Map.of("6241", "text"), Map.of()));
@@ -380,7 +380,7 @@ class InvoiceIntegrationTest {
     void retriesOcrBeforeAiAndClearsWarningOnManualSave() throws Exception {
         long id = upload("ocr.pdf");
         when(extraction.extractForUpload(any(), any())).thenThrow(new ExtractionFailed("OCR")).thenReturn("text");
-        when(autofill.review("text", "ocr.pdf")).thenThrow(new ExtractionFailed("offline"));
+        when(autofill.review(eq("text"), eq("ocr.pdf"), any())).thenThrow(new ExtractionFailed("offline"));
         worker().processNext();
         assertEquals(Invoice.ProcessingError.OCR, service.details(id).processingError());
         service.retry(id);
@@ -397,7 +397,7 @@ class InvoiceIntegrationTest {
     void failedSuggestionWriteRollsBackReviewAndSelections() throws Exception {
         long id = upload("rollback.pdf");
         when(extraction.extractForUpload(any(), any())).thenReturn("text");
-        when(autofill.review("text", "rollback.pdf")).thenReturn(new AutofillResult(
+        when(autofill.review(eq("text"), eq("rollback.pdf"), any())).thenReturn(new AutofillResult(
                 Map.of("issuer", "Loja"), Map.of("6241", "text"), Map.of("invalid", "text")));
         worker().processNext();
         var draft = service.details(id);
@@ -415,7 +415,7 @@ class InvoiceIntegrationTest {
             return "obsolete";
         });
 
-        when(autofill.review("obsolete", "changed.pdf")).thenReturn(new AutofillResult(
+        when(autofill.review(eq("obsolete"), eq("changed.pdf"), any())).thenReturn(new AutofillResult(
                 Map.of(), Map.of("6241", "obsolete"), Map.of("6243", "obsolete")));
         worker().processNext();
 
@@ -427,7 +427,7 @@ class InvoiceIntegrationTest {
 
     @Test
     void unexpectedErrorReleasesNextInvoice() throws Exception {
-        when(autofill.review("text", "next.pdf")).thenReturn(AutofillResult.EMPTY);
+        when(autofill.review(eq("text"), eq("next.pdf"), any())).thenReturn(AutofillResult.EMPTY);
         long first = upload("broken.pdf");
         long second = upload("next.pdf");
         when(extraction.extractForUpload(any(), any())).thenThrow(new IllegalStateException()).thenReturn("text");
@@ -443,8 +443,8 @@ class InvoiceIntegrationTest {
         long first = upload("a.pdf");
         var started = new CountDownLatch(1);
         when(extraction.extractForUpload(any(), any())).thenAnswer(call -> call.getArgument(0, Document.class).filename());
-        when(autofill.review("b.pdf", "b.pdf")).thenReturn(AutofillResult.EMPTY);
-        when(autofill.review("a.pdf", "a.pdf")).thenAnswer(call -> {
+        when(autofill.review(eq("b.pdf"), eq("b.pdf"), any())).thenReturn(AutofillResult.EMPTY);
+        when(autofill.review(eq("a.pdf"), eq("a.pdf"), any())).thenAnswer(call -> {
             started.countDown();
             new CountDownLatch(1).await(15, TimeUnit.SECONDS);
             return AutofillResult.EMPTY;

@@ -63,7 +63,7 @@ public class InvoiceProcessor {
         Invoice.ProcessingError error = null;
         AutofillResult result = AutofillResult.EMPTY;
         try {
-            result = trace.ai(() -> TimedAutofill.run(() -> autofill.review(text, filename)));
+            result = trace.ai(() -> TimedAutofill.run(() -> autofill.review(text, filename, trace)));
         } catch (ExtractionFailed failure) {
             error = Invoice.ProcessingError.AI;
         }

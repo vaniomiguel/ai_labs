@@ -13,10 +13,12 @@ import java.util.stream.Collectors;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import pt.contias.domain.AutofillResult;
 import pt.contias.exception.ExtractionFailed;
+import pt.contias.logging.InvoiceFlowLog.Trace;
 import pt.contias.service.CategoryService;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -57,22 +59,22 @@ public class InvoiceAutofill {
         return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
     }
 
-    public Map<String, String> suggest(String text) {
+    public Map<String, String> suggest(String text, Trace trace) {
         if (text == null || text.isBlank()) return Map.of();
-        return request(text, null, FIELDS, null).fields();
+        return request(text, null, FIELDS, null, trace).fields();
     }
 
-    public AutofillResult review(String text, String filename) {
+    public AutofillResult review(String text, String filename, Trace trace) {
         if (text == null || text.isBlank()) {
             if (filename == null || filename.isBlank()) return AutofillResult.EMPTY;
-            return request("", filename, FILENAME_FIELDS, null);
+            return request("", filename, FILENAME_FIELDS, null, trace);
         }
-        return request(text, filename, FIELDS, categoryChoices());
+        return request(text, filename, FIELDS, categoryChoices(), trace);
     }
 
-    public AutofillResult categoriesOnly(String text) {
+    public AutofillResult categoriesOnly(String text, Trace trace) {
         if (text == null || text.isBlank()) return AutofillResult.EMPTY;
-        return request(text, null, List.of(), categoryChoices());
+        return request(text, null, List.of(), categoryChoices(), trace);
     }
 
     private CategoryMatches categoryChoices() {
@@ -94,21 +96,50 @@ public class InvoiceAutofill {
         return PARAMETER.matcher(template).replaceAll(match -> Matcher.quoteReplacement(parameters.get(match.group())));
     }
 
-    private AutofillResult request(String text, String filename, List<String> requested, CategoryMatches choices) {
+    private AutofillResult request(String text, String filename, List<String> requested,
+                                   CategoryMatches choices, Trace trace) {
         try {
             var user = new UserMessage(userMessage(text, filename, requested, choices));
-            var root = readResponse(model.call(new SystemMessage(instructions), user));
+            var prompt = new Prompt(List.of(new SystemMessage(instructions), user));
+            var root = readResponse(callModel(prompt, trace));
             var fields = readFields(root, requested);
             boolean hasCategories = choices != null &&
                     (root.path("matches").isArray() || root.path("alternatives").isArray());
+            var result = choices == null ? new AutofillResult(fields, Map.of(), Map.of())
+                    : choices.parse(root, text, fields);
+            if (trace.aiDebug()) logValidation(trace, root, result, choices != null);
             if (!text.isEmpty() && fields.isEmpty() && !root.isEmpty() && !hasCategories) {
                 throw new IllegalArgumentException("No usable invoice fields");
             }
-            return choices == null ? new AutofillResult(fields, Map.of(), Map.of())
-                    : choices.parse(root, text, fields);
+            return result;
         } catch (RuntimeException failure) {
             throw new ExtractionFailed(failure);
         }
+    }
+
+    private String callModel(Prompt prompt, Trace trace) {
+        var generation = model.call(prompt).getResult();
+        var message = generation == null ? null : generation.getOutput();
+        String response = message == null ? "" : message.getText();
+        if (trace.aiDebug()) {
+            String event = "AI_MODEL_OUTPUT response=" + json.writeValueAsString(response);
+            if (message != null && message.getMetadata().get("thinking") instanceof String thinking
+                    && !thinking.isBlank()) {
+                event += " thinking=" + json.writeValueAsString(thinking);
+            }
+            trace.event(event);
+        }
+        return response;
+    }
+
+    private void logValidation(Trace trace, JsonNode root, AutofillResult result, boolean includesCategories) {
+        var rejected = new ArrayList<>(root.propertyNames());
+        rejected.removeAll(result.fields().keySet());
+        if (includesCategories) rejected.removeAll(CATEGORY_FIELDS);
+        trace.event("AI_VALIDATION acceptedFields=" + json.writeValueAsString(result.fields().keySet())
+                + " rejectedFields=" + json.writeValueAsString(rejected)
+                + " acceptedCategoryMatches=" + json.writeValueAsString(result.matches().keySet())
+                + " acceptedCategoryAlternatives=" + json.writeValueAsString(result.alternatives().keySet()));
     }
 
     private JsonNode readResponse(String response) {

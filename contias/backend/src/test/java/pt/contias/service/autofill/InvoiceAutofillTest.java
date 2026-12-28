@@ -12,8 +12,11 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.mock.env.MockEnvironment;
 import pt.contias.dto.Category;
 import pt.contias.exception.ExtractionFailed;
+import pt.contias.logging.InvoiceFlowLog;
+import pt.contias.logging.InvoiceFlowLog.Trace;
 import pt.contias.service.CategoryService;
 import pt.contias.support.FlowCapture;
 import tools.jackson.databind.json.JsonMapper;
@@ -30,10 +33,10 @@ class InvoiceAutofillTest {
     @Test
     void skipsMissingAndBlankText() throws IOException {
         var service = new InvoiceAutofill(prompt -> fail("Unexpected model call"), json, categories);
-        assertTrue(service.suggest(null).isEmpty());
-        assertTrue(service.suggest(" \n\t").isEmpty());
-        assertTrue(service.review(null, " ").fields().isEmpty());
-        assertTrue(service.categoriesOnly("").fields().isEmpty());
+        assertTrue(service.suggest(null, Trace.OFF).isEmpty());
+        assertTrue(service.suggest(" \n\t", Trace.OFF).isEmpty());
+        assertTrue(service.review(null, " ", Trace.OFF).fields().isEmpty());
+        assertTrue(service.categoriesOnly("", Trace.OFF).fields().isEmpty());
     }
 
     @Test
@@ -57,7 +60,7 @@ class InvoiceAutofillTest {
                      "matches":[{"code":"6241","evidence":"Eletricidade"}]}
                     """);
         }, json, categories);
-        var result = service.review(text, filename);
+        var result = service.review(text, filename, Trace.OFF);
         assertEquals("2026-12-14", result.fields().get("issueDate"));
         assertTrue(result.matches().isEmpty());
     }
@@ -76,7 +79,7 @@ class InvoiceAutofillTest {
                      "taxId":"123","number":"FT 1","matches":[{"code":"6241","evidence":"Eletricidade"}]}
                     """);
         }, json, categories);
-        var result = service.review("  ", filename);
+        var result = service.review("  ", filename, Trace.OFF);
         assertEquals(Map.of("issueDate", "2026-12-15", "description", "Eletricidade"), result.fields());
         assertTrue(result.matches().isEmpty());
         assertTrue(result.alternatives().isEmpty());
@@ -92,7 +95,7 @@ class InvoiceAutofillTest {
 
                 {"issueDate":"2026-12-15","description":"Eletricidade","matches":[],"alternatives":[]}
                 """), json, categories);
-        var result = service.review("FT 32", "15122026_EDP_Eletricidade.pdf");
+        var result = service.review("FT 32", "15122026_EDP_Eletricidade.pdf", Trace.OFF);
         assertEquals(Map.of("issueDate", "2026-12-15", "description", "Eletricidade"), result.fields());
     }
 
@@ -101,7 +104,7 @@ class InvoiceAutofillTest {
         var service = new InvoiceAutofill(prompt -> response("""
                 {"issueDate":"2026-02-30","issuer":"EDP"}
                 """), json, categories);
-        assertTrue(service.review(null, "20260230_EDP.pdf").fields().isEmpty());
+        assertTrue(service.review(null, "20260230_EDP.pdf", Trace.OFF).fields().isEmpty());
     }
 
     @Test
@@ -126,7 +129,7 @@ class InvoiceAutofillTest {
                     """);
         }, json, categories);
         assertEquals(Map.of("issuer", "Loja", "taxId", "501234567", "number", "FT 123",
-                "issueDate", "2026-02-19", "total", "1234.56", "description", "Luz"), service.suggest(text));
+                "issueDate", "2026-02-19", "total", "1234.56", "description", "Luz"), service.suggest(text, Trace.OFF));
         verifyNoInteractions(categories);
     }
 
@@ -136,24 +139,52 @@ class InvoiceAutofillTest {
                 {"taxId":"??","issueDate":"31/02/2026","description":null,"number":[],"total":42.55}
                 """), json, categories);
         var trace = FlowCapture.development().request();
-        var fields = trace.ai("Total 42.55", service::suggest);
+        var fields = trace.ai("Total 42.55", input -> service.suggest(input, trace));
         assertEquals(Map.of("total", "42.55"), fields);
         assertEquals(2, logs.messages().size());
         assertTrue(logs.messages().getLast().startsWith(trace.key() + " AI_FINISHED durationMs="));
         assertFalse(logs.messages().toString().contains("42.55"));
     }
 
+    @Test
+    void logsModelOutputAndValidationWhenDebugIsEnabled() throws IOException {
+        String output = "{\"issueDate\":\"31/02/2026\",\"total\":42.55,\"unexpected\":true}";
+        String thinking = "Check the total.\nCheck the date.";
+        var reply = AssistantMessage.builder().content(output).properties(Map.of("thinking", thinking)).build();
+        var service = new InvoiceAutofill(prompt -> new ChatResponse(List.of(new Generation(reply))), json, categories);
+        var trace = debugFlow().request();
+
+        assertEquals(Map.of("total", "42.55"), trace.ai(() -> service.suggest("OCR input", trace)));
+
+        assertEquals(trace.key() + " AI_MODEL_OUTPUT response=" + json.writeValueAsString(output)
+                + " thinking=" + json.writeValueAsString(thinking), logs.messages().get(1));
+        assertTrue(logs.messages().get(2).startsWith(trace.key()
+                + " AI_VALIDATION acceptedFields=[\"total\"] rejectedFields=[\"issueDate\",\"unexpected\"]"));
+        assertFalse(logs.messages().toString().contains("OCR input"));
+    }
+
+    @Test
+    void logsMalformedResponseWithoutThinkingBeforeMarkingTheCallFailed() throws IOException {
+        var service = new InvoiceAutofill(prompt -> response("invalid JSON"), json, categories);
+        var trace = debugFlow().invoice(2);
+
+        assertThrows(ExtractionFailed.class, () -> trace.ai(() -> service.suggest("Invoice", trace)));
+
+        assertEquals(List.of("AI_STARTED", "AI_MODEL_OUTPUT", "AI_FAILED"), logs.events(2));
+        assertEquals("invoice=2 AI_MODEL_OUTPUT response=\"invalid JSON\"", logs.messages().get(1));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"broken", "[]", "null", "{\"total\":\"invalid\"}"})
     void rejectsUnusableResponses(String output) throws IOException {
         var service = new InvoiceAutofill(prompt -> response(output), json, categories);
-        assertThrows(ExtractionFailed.class, () -> service.suggest("Invoice"));
+        assertThrows(ExtractionFailed.class, () -> service.suggest("Invoice", Trace.OFF));
     }
 
     @Test
     void reportsModelFailure() throws IOException {
         var service = new InvoiceAutofill(prompt -> { throw new IllegalStateException(); }, json, categories);
-        assertThrows(ExtractionFailed.class, () -> service.suggest("Invoice"));
+        assertThrows(ExtractionFailed.class, () -> service.suggest("Invoice", Trace.OFF));
     }
 
     @Test
@@ -176,10 +207,15 @@ class InvoiceAutofillTest {
                     "alternatives":[{"code":"6233","evidence":"paper"}]}
                     """);
         }, json, categories);
-        var result = service.categoriesOnly("Electricity, water, paper");
+        var trace = debugFlow().request();
+        var result = trace.ai(() -> TimedAutofill.run(() ->
+                service.categoriesOnly("Electricity, water, paper", trace)));
         assertTrue(result.fields().isEmpty());
         assertEquals(Map.of("6241", "Electricity", "6243", "water"), result.matches());
         assertEquals(Map.of("6233", "paper"), result.alternatives());
+        var validation = logs.messages().get(2);
+        assertTrue(validation.startsWith(trace.key() + " AI_VALIDATION acceptedFields=[] rejectedFields=[\"issuer\"]"));
+        assertTrue(validation.contains(" acceptedCategoryAlternatives=[\"6233\"]"));
     }
 
     @Test
@@ -190,7 +226,7 @@ class InvoiceAutofillTest {
             assertTrue(message.contains("Loja"));
             return response("{\"issuer\":\"Loja\"}");
         }, json, categories);
-        assertEquals("Loja", service.review("Loja", null).fields().get("issuer"));
+        assertEquals("Loja", service.review("Loja", null, Trace.OFF).fields().get("issuer"));
         verify(categories).categories("");
     }
 
@@ -199,7 +235,7 @@ class InvoiceAutofillTest {
         var service = new InvoiceAutofill(prompt -> response("""
                 {"issuer":"Loja","matches":false,"alternatives":[{"code":123}]}
                 """), json, categories);
-        var result = service.review("Loja", "a.pdf");
+        var result = service.review("Loja", "a.pdf", Trace.OFF);
         assertEquals(Map.of("issuer", "Loja"), result.fields());
         assertTrue(result.matches().isEmpty());
         assertTrue(result.alternatives().isEmpty());
@@ -207,6 +243,12 @@ class InvoiceAutofillTest {
 
     private static ChatResponse response(String content) {
         return new ChatResponse(List.of(new Generation(new AssistantMessage(content))));
+    }
+
+    private static InvoiceFlowLog debugFlow() {
+        var env = new MockEnvironment().withProperty("contias.ai.debug-logs", "true");
+        env.setActiveProfiles("dev");
+        return new InvoiceFlowLog(env);
     }
 
     private static String resource(String filename) throws IOException {

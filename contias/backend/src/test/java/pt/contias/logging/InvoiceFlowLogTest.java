@@ -28,6 +28,17 @@ class InvoiceFlowLogTest {
     }
 
     @Test
+    void limitsDebugOptInToDevelopmentProfiles() {
+        var env = new MockEnvironment().withProperty("contias.ai.debug-logs", "true");
+        env.setDefaultProfiles("local");
+        assertTrue(new InvoiceFlowLog(env).invoice(1).aiDebug());
+        env.setActiveProfiles("dev");
+        assertTrue(new InvoiceFlowLog(env).request().aiDebug());
+        env.setActiveProfiles("dev", "prod");
+        assertFalse(new InvoiceFlowLog(env).request().aiDebug());
+    }
+
+    @Test
     void logsOnlySafeMetadataForSkippedAndTimedOutAi() {
         var trace = FlowCapture.development().invoice(1);
         trace.ai(" ", ignored -> fail("Blank input"));

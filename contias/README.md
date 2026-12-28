@@ -98,6 +98,8 @@ Cada extração de texto tem um limite de 90 segundos. Na extração manual, se 
 
 Para usar o preenchimento automático, inicie o Ollama e execute `ollama pull qwen3.5:9b` no servidor do modelo. O Spring AI liga-se ao Ollama em `http://localhost:11434` no perfil local e em `http://host.docker.internal:11434` no Compose de desenvolvimento. Para usar outro endereço acessível ao backend, defina `SPRING_AI_OLLAMA_BASE_URL`.
 
+Para depurar o preenchimento automático em `local` ou `dev`, defina `CONTIAS_AI_DEBUG_LOGS=true` no ambiente do backend ou ao iniciar o Compose de desenvolvimento. Após cada resposta, procure `AI_MODEL_OUTPUT` nos logs do backend para ver a resposta original e, quando o Ollama o devolver, o campo `thinking`. A entrada `AI_VALIDATION` mostra os campos aceites e rejeitados e os códigos SNC aceites. Ambas usam o identificador da fatura ou do pedido. A opção está desativada por omissão e a resposta pode conter dados da fatura.
+
 Em **Carregar fatura**, a aplicação envia ao Ollama o texto extraído e o nome do ficheiro em separado, num único pedido. Quando há texto, o pedido inclui os seis campos da fatura e as categorias selecionáveis do SNC. O modelo não consulta faturas anteriores nem fontes externas.
 
 - O texto da fatura tem prioridade. Para confirmar ou completar a data de emissão, o modelo procura no nome do ficheiro uma data válida no formato `AAAAMMDD` e, se não a encontrar, no formato `DDMMAAAA`. As palavras em português podem complementar a descrição se forem compatíveis com o texto.

@@ -33,15 +33,17 @@ class ExtractionController {
 
     @PostMapping("/invoices/autofill")
     Map<String, String> autofill(@RequestBody Extracted extracted) {
-        return flow.request().ai(extracted.text(), autofill::suggest);
+        var trace = flow.request();
+        return trace.ai(extracted.text(), input -> autofill.suggest(input, trace));
     }
 
     record Suggestions(Map<String, String> matches, Map<String, String> alternatives) {}
 
     @PostMapping("/invoices/category-suggestions")
     Suggestions categories(@RequestBody Extracted extracted) {
-        var result = flow.request().ai(extracted.text(),
-                input -> TimedAutofill.run(() -> autofill.categoriesOnly(input)), AutofillResult.EMPTY);
+        var trace = flow.request();
+        var result = trace.ai(extracted.text(),
+                input -> TimedAutofill.run(() -> autofill.categoriesOnly(input, trace)), AutofillResult.EMPTY);
         return new Suggestions(result.matches(), result.alternatives());
     }
 
