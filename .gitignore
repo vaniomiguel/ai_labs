@@ -26,3 +26,6 @@ replay_pid*
 # BlueJ and Java ME files
 *.ctxt
 .mtj.tmp/
+
+# macOS Finder metadata
+.DS_Store
