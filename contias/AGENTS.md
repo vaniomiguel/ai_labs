@@ -35,7 +35,7 @@ These conventions apply to Contias alongside the repository root guidance.
 
 ## Automated verification
 
-- Run `mvn test` from `backend/`. The architecture test checks package cycles
+- Run `./mvnw test` from `backend/`. The architecture test checks package cycles
   and dependency direction. Integration tests cover transactions and worker
   behavior with disposable PostgreSQL through Testcontainers.
 - Run `npm run build` from `frontend/`. It runs the Angular boundary check

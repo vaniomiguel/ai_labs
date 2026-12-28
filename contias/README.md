@@ -2,7 +2,7 @@
 
 ## Arranque rápido
 
-Execute os passos por ordem a partir de `contias/`.
+Execute os passos por ordem a partir de `contias/`. Instale o Docker com Compose e o JDK 25. Para iniciar também o frontend, instale o Node.js 24 com npm. O Maven Wrapper descarrega o Maven 3.9.11 na primeira execução.
 
 1. **Recriar a base de dados local e iniciar o PostgreSQL e o Tesseract em conjunto.** O primeiro comando elimina os dados locais.
 
@@ -15,7 +15,7 @@ Execute os passos por ordem a partir de `contias/`.
 
    ```sh
    cd backend
-   mvn spring-boot:run
+   ./mvnw spring-boot:run
    ```
 
 3. **Iniciar o frontend.** Num segundo terminal, a partir de `contias/`, execute os comandos abaixo.
@@ -34,7 +34,7 @@ Aplicação autónoma para gerir faturas de compra em euros. Cada instalação u
 
 ## Ambiente local
 
-Use Docker Compose, Java 25, Maven, Node.js 24 e npm. A partir de `contias/`, inicie o PostgreSQL 17 e o Tesseract (OCR).
+A partir de `contias/`, inicie o PostgreSQL 17 e o Tesseract (OCR).
 
 ```sh
 docker compose -f compose.local.yaml up -d --build db tesseract
@@ -46,8 +46,10 @@ Em dois terminais separados, ambos a partir de `contias/`, execute os comandos s
 
 ```sh
 cd backend
-mvn spring-boot:run
+./mvnw spring-boot:run
 ```
+
+No Windows, execute `.\mvnw.cmd spring-boot:run` no PowerShell a partir de `backend/`. Para os testes, execute `.\mvnw.cmd test`.
 
 **Frontend**
 
@@ -121,7 +123,7 @@ As instruções de preenchimento estão em `backend/src/main/resources/prompts/`
 
 ## Verificação
 
-Em `backend/`, execute `mvn test` com Docker disponível. Os testes usam um PostgreSQL descartável via Testcontainers. Para incluir o teste real de OCR com imagens e PDF, inicie também o serviço local `tesseract` e execute `TEST_LOCAL_OCR=true mvn test`.
+Em `backend/`, execute `./mvnw test` com Docker disponível. Os testes usam um PostgreSQL descartável via Testcontainers. Para incluir o teste real de OCR com imagens e PDF, inicie também o serviço local `tesseract` e execute `TEST_LOCAL_OCR=true ./mvnw test`.
 
 Em `frontend/`, execute `npm ci`, `npm run build` e `npx playwright install chromium`. Com o ambiente correspondente em execução, use `npm test` para local ou `CONTIAS_URL=http://127.0.0.1:8093 npm test` para dev. Estes testes criam e eliminam faturas de exemplo. Use uma instância de teste sem dados reais.
 
