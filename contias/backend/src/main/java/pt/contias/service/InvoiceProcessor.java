@@ -1,5 +1,7 @@
 package pt.contias.service;
 
+import java.time.Duration;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import pt.contias.domain.AutofillResult;
 import pt.contias.entity.Invoice;
@@ -15,11 +17,17 @@ public class InvoiceProcessor {
     private final InvoiceExtraction extraction;
     private final InvoiceAutofill autofill;
     private final InvoiceFlowLog flow;
+    private final Duration aiTimeout;
 
-    public InvoiceProcessor(InvoiceExtraction extraction, InvoiceAutofill autofill, InvoiceFlowLog flow) {
+    public InvoiceProcessor(InvoiceExtraction extraction, InvoiceAutofill autofill, InvoiceFlowLog flow,
+                            @Value("${contias.ai.invoice-timeout}") Duration aiTimeout) {
+        if (!aiTimeout.isPositive()) {
+            throw new IllegalArgumentException("contias.ai.invoice-timeout must be positive");
+        }
         this.flow = flow;
         this.extraction = extraction;
         this.autofill = autofill;
+        this.aiTimeout = aiTimeout;
     }
 
     public void process(InvoiceJob job) {
@@ -63,7 +71,7 @@ public class InvoiceProcessor {
         Invoice.ProcessingError error = null;
         AutofillResult result = AutofillResult.EMPTY;
         try {
-            result = trace.ai(() -> TimedAutofill.run(() -> autofill.review(text, filename, trace)));
+            result = trace.ai(() -> TimedAutofill.run(aiTimeout, () -> autofill.review(text, filename, trace)));
         } catch (ExtractionFailed failure) {
             error = Invoice.ProcessingError.AI;
         }

@@ -1,6 +1,7 @@
 package pt.contias;
 
 import java.io.ByteArrayOutputStream;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -184,7 +185,11 @@ class InvoiceIntegrationTest {
     }
 
     private InvoiceWorker worker(InvoiceExtraction reader) {
-        return new InvoiceWorker(new InvoiceQueue(source), new InvoiceProcessor(reader, autofill, flow));
+        return worker(reader, Duration.ofMinutes(5));
+    }
+
+    private InvoiceWorker worker(InvoiceExtraction reader, Duration aiTimeout) {
+        return new InvoiceWorker(new InvoiceQueue(source), new InvoiceProcessor(reader, autofill, flow, aiTimeout));
     }
 
     @Test
@@ -303,6 +308,46 @@ class InvoiceIntegrationTest {
         assertEquals("b.pdf", service.file(second).filename());
         assertTrue(logs.events(first).contains("AI_SKIPPED"));
         assertTrue(logs.events(second).contains("AI_FAILED"));
+    }
+
+    @Test
+    void aiDeadlinePreservesTimedOutInvoiceAndAllowsNextInvoiceToFinish() throws Exception {
+        long first = upload("stalled.pdf");
+        long second = upload("slow.pdf");
+        var interrupted = new CountDownLatch(1);
+        when(extraction.extractForUpload(any(), any())).thenReturn("OCR text");
+        when(autofill.review(eq("OCR text"), eq("stalled.pdf"), any())).thenAnswer(call -> {
+            try {
+                Thread.sleep(Duration.ofSeconds(5));
+                return AutofillResult.EMPTY;
+            } catch (InterruptedException failure) {
+                interrupted.countDown();
+                throw failure;
+            }
+        });
+        when(autofill.review(eq("OCR text"), eq("slow.pdf"), any())).thenAnswer(call -> {
+            Thread.sleep(Duration.ofMillis(20));
+            return new AutofillResult(Map.of("issuer", "Loja"), Map.of(), Map.of());
+        });
+
+        var worker = worker(extraction, Duration.ofSeconds(1));
+        worker.processNext();
+        assertTrue(interrupted.await(1, TimeUnit.SECONDS));
+        var timedOut = service.details(first);
+        assertEquals(Invoice.Status.TO_REVIEW, timedOut.status());
+        assertEquals(Invoice.ProcessingError.AI, timedOut.processingError());
+        assertEquals("OCR text", timedOut.extractText());
+        assertTrue(logs.messages().stream()
+                .anyMatch(line -> line.startsWith("invoice=" + first + " AI_FAILED reason=TIMEOUT ")));
+
+        worker.processNext();
+        var completed = service.details(second);
+        assertEquals(Invoice.Status.TO_REVIEW, completed.status());
+        assertNull(completed.processingError());
+        assertEquals("Loja", completed.issuer());
+        service.retry(first);
+        assertTrue(service.list(0, true).items().stream()
+                .anyMatch(invoice -> invoice.id() == first && invoice.status() == Invoice.Status.WAITING));
     }
 
     @ParameterizedTest

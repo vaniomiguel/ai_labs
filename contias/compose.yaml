@@ -19,6 +19,7 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SPRING_AI_OLLAMA_BASE_URL: ${SPRING_AI_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       CONTIAS_AI_DEBUG_LOGS: ${CONTIAS_AI_DEBUG_LOGS:-false}
+      CONTIAS_AI_INVOICE_TIMEOUT: ${CONTIAS_AI_INVOICE_TIMEOUT:-5m}
       DB_PASSWORD: ${DB_PASSWORD:-contias-dev}
     depends_on:
       db:
