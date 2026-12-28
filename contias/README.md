@@ -4,27 +4,21 @@
 
 Execute os passos por ordem a partir de `contias/`.
 
-1. **Recriar a base de dados local.** Este passo elimina os dados locais.
+1. **Recriar a base de dados local e iniciar o PostgreSQL e o Tesseract em conjunto.** O primeiro comando elimina os dados locais.
 
    ```sh
    docker compose -f compose.local.yaml down --volumes
-   docker compose -f compose.local.yaml up -d db
+   docker compose -f compose.local.yaml up -d --build db tesseract
    ```
 
-2. **Construir e iniciar o serviço Docker de OCR.**
-
-   ```sh
-   docker compose -f compose.local.yaml up -d --build tesseract
-   ```
-
-3. **Iniciar o backend Java.**
+2. **Iniciar o backend Java.**
 
    ```sh
    cd backend
    mvn spring-boot:run
    ```
 
-4. **Iniciar o frontend.** Num segundo terminal, a partir de `contias/`, execute os comandos abaixo.
+3. **Iniciar o frontend.** Num segundo terminal, a partir de `contias/`, execute os comandos abaixo.
 
    ```sh
    cd frontend
@@ -40,10 +34,10 @@ Aplicação autónoma para gerir faturas de compra em euros. Cada instalação u
 
 ## Ambiente local
 
-Use Docker Compose, Java 25, Maven, Node.js 24 e npm. A partir de `contias/`, inicie o PostgreSQL 17 e o serviço local de OCR.
+Use Docker Compose, Java 25, Maven, Node.js 24 e npm. A partir de `contias/`, inicie o PostgreSQL 17 e o Tesseract (OCR).
 
 ```sh
-docker compose -f compose.local.yaml up -d --build
+docker compose -f compose.local.yaml up -d --build db tesseract
 ```
 
 Em dois terminais separados, ambos a partir de `contias/`, execute os comandos seguintes.
@@ -66,6 +60,8 @@ npm start
 Abra [Contias local](http://127.0.0.1:4292). O Angular encaminha os pedidos de `/api` para a porta 8092. O perfil predefinido é `local`. O PostgreSQL usa a porta 15442, a base de dados `contias` e o utilizador `contias`. O Flyway aplica as migrações e carrega as categorias no arranque.
 
 Para parar, use Ctrl+C nos dois terminais e execute `docker compose -f compose.local.yaml down` na pasta `contias/`.
+
+Para recriar a base de dados do zero, execute `docker compose -f compose.local.yaml down --volumes` antes de voltar a iniciar os serviços. **Esta operação elimina os dados locais.**
 
 ## Ambiente dev
 
