@@ -38,17 +38,20 @@ class InvoiceAutofillTest {
 
     @Test
     void sendsLiteralInputsTogetherAndChecksCategoriesAgainstTextAlone() throws IOException {
-        String text = "Água\n{filename} 14/12/2026";
+        String text = "Água\n{filename} {catalog} $1 14/12/2026";
         String filename = "20261215_\"Eletricidade\"_{text extract}_%s.pdf";
         when(categories.categories("")).thenReturn(List.of(new Category("624", "Energia", null),
                 new Category("6241", "Eletricidade", "624")));
-        String expected = resource("invoice-upload-user.txt")
-                .replace("{list of fields separated by comma}", "issuer, taxId, number, issueDate, total, description")
-                .formatted(json.writeValueAsString(text), json.writeValueAsString(filename));
         var service = new InvoiceAutofill(prompt -> {
-            assertEquals(expected, prompt.getUserMessage().getText());
-            assertTrue(expected.indexOf("YYYYMMDD") >= 0);
-            assertTrue(expected.indexOf("DDMMYYYY") > expected.indexOf("YYYYMMDD"));
+            String message = prompt.getUserMessage().getText();
+            assertTrue(message.contains("issuer, taxId, number, issueDate, total, description, matches, alternatives"));
+            assertTrue(message.contains(json.writeValueAsString(text)));
+            assertTrue(message.contains(json.writeValueAsString(filename)));
+            assertTrue(message.contains("Selectable SNC codes and labels with parent context:\n"));
+            assertTrue(message.contains("6241 Eletricidade (Energia)"));
+            assertTrue(message.contains("take priority over the filename"));
+            assertTrue(message.contains("YYYYMMDD"));
+            assertTrue(message.indexOf("DDMMYYYY") > message.indexOf("YYYYMMDD"));
             return response("""
                     {"issueDate":"2026-12-14","description":"Água",
                      "matches":[{"code":"6241","evidence":"Eletricidade"}]}
@@ -62,14 +65,18 @@ class InvoiceAutofillTest {
     @ParameterizedTest
     @ValueSource(strings = {"20261215", "15122026"})
     void filenameOnlyAllowsJustDateAndDescription(String date) throws IOException {
+        String filename = date + "_EDP_Eletricidade.pdf";
+        String expected = resource("invoice-filename-user.txt").replace("{filename}", json.writeValueAsString(filename));
         var service = new InvoiceAutofill(prompt -> {
-            assertTrue(prompt.getUserMessage().getText().contains(date + "_EDP_Eletricidade.pdf"));
+            assertEquals(expected, prompt.getUserMessage().getText());
+            assertTrue(expected.contains("YYYYMMDD"));
+            assertTrue(expected.indexOf("DDMMYYYY") > expected.indexOf("YYYYMMDD"));
             return response("""
                     {"issueDate":"2026-12-15","description":"Eletricidade","issuer":"EDP","total":12,
                      "taxId":"123","number":"FT 1","matches":[{"code":"6241","evidence":"Eletricidade"}]}
                     """);
         }, json, categories);
-        var result = service.review("  ", date + "_EDP_Eletricidade.pdf");
+        var result = service.review("  ", filename);
         assertEquals(Map.of("issueDate", "2026-12-15", "description", "Eletricidade"), result.fields());
         assertTrue(result.matches().isEmpty());
         assertTrue(result.alternatives().isEmpty());
@@ -101,17 +108,16 @@ class InvoiceAutofillTest {
     void sendsBothMessagesWithLiteralOcrAndOnlyTheSixRequestedFields() throws IOException {
         String text = "Fatura {FT} $123\nTotal 1.234,56 EUR";
         String system = resource("invoice-autofill-system.txt");
-        String user = resource("invoice-autofill-user.txt")
-                .replace("{list of fields separated by comma}", "issuer, taxId, number, issueDate, total, description")
-                .replace("{text extract}", text);
         var service = new InvoiceAutofill(prompt -> {
             assertEquals(2, prompt.getInstructions().size());
             assertEquals(system, prompt.getSystemMessage().getText());
-            assertTrue(system.contains("exercise judgement"));
-            assertEquals(user, prompt.getUserMessage().getText());
-            assertFalse(user.contains("{list of fields separated by comma}"));
-            assertFalse(user.contains("{text extract}"));
-            assertTrue(user.endsWith(text));
+            assertTrue(system.contains("Exercise judgement"));
+            String user = prompt.getUserMessage().getText();
+            assertTrue(user.contains("issuer, taxId, number, issueDate, total, description"));
+            assertFalse(user.contains("Selectable SNC"));
+            assertFalse(user.contains("{catalog}"));
+            assertFalse(user.contains("matches"));
+            assertTrue(user.contains(json.writeValueAsString(text)));
             return response("""
                     ```json
                     {"issuer":"Loja","taxId":501234567,"number":"FT 123","issueDate":"19/02/2026",
@@ -121,6 +127,7 @@ class InvoiceAutofillTest {
         }, json, categories);
         assertEquals(Map.of("issuer", "Loja", "taxId", "501234567", "number", "FT 123",
                 "issueDate", "2026-02-19", "total", "1234.56", "description", "Luz"), service.suggest(text));
+        verifyNoInteractions(categories);
     }
 
     @Test
@@ -155,10 +162,14 @@ class InvoiceAutofillTest {
                 new Category("624", "Energia", "62"), new Category("6241", "Eletricidade", "624"),
                 new Category("6243", "Água", "624"), new Category("6233", "Material", "62")));
         var service = new InvoiceAutofill(prompt -> {
-            assertTrue(prompt.getSystemMessage().getText().contains("6241 Eletricidade (Energia)"));
-            assertTrue(prompt.getUserMessage().getText().stripTrailing().endsWith("Electricity, water, paper"));
+            String message = prompt.getUserMessage().getText();
+            assertTrue(message.contains("Selectable SNC codes and labels with parent context:\n"));
+            assertTrue(message.contains("6241 Eletricidade (Energia)"));
+            assertTrue(message.contains("matches, alternatives"));
+            assertFalse(message.contains("issuer"));
+            assertTrue(message.contains("Electricity, water, paper"));
             return response("""
-                    {"matches":[{"code":"624","evidence":"Electricity"},{"code":"6241","evidence":"Electricity"},
+                    {"issuer":"Unexpected","matches":[{"code":"624","evidence":"Electricity"},{"code":"6241","evidence":"Electricity"},
                     {"code":"6243","evidence":"water"},{"code":"6243","evidence":"water"},
                     {"code":"62","evidence":"paper"},{"code":"999","evidence":"paper"},
                     {"code":"6233","evidence":"invented"},null],
@@ -166,8 +177,21 @@ class InvoiceAutofillTest {
                     """);
         }, json, categories);
         var result = service.categoriesOnly("Electricity, water, paper");
+        assertTrue(result.fields().isEmpty());
         assertEquals(Map.of("6241", "Electricity", "6243", "water"), result.matches());
         assertEquals(Map.of("6233", "paper"), result.alternatives());
+    }
+
+    @Test
+    void reviewWithoutFilenameStillRequestsFieldsAndCategories() throws IOException {
+        var service = new InvoiceAutofill(prompt -> {
+            String message = prompt.getUserMessage().getText();
+            assertTrue(message.contains("issuer, taxId, number, issueDate, total, description, matches, alternatives"));
+            assertTrue(message.contains("Loja"));
+            return response("{\"issuer\":\"Loja\"}");
+        }, json, categories);
+        assertEquals("Loja", service.review("Loja", null).fields().get("issuer"));
+        verify(categories).categories("");
     }
 
     @Test

@@ -2,9 +2,14 @@ package pt.contias.service.autofill;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -20,36 +25,32 @@ import tools.jackson.databind.ObjectMapper;
 public class InvoiceAutofill {
     private static final String MODEL_DRAFT_END = "</think>\n";
     private static final String SYSTEM_INSTRUCTIONS = "prompts/invoice-autofill-system.txt";
-    private static final String USER_TEMPLATE = "prompts/invoice-autofill-user.txt";
-    private static final String UPLOAD_TEMPLATE = "prompts/invoice-upload-user.txt";
+    private static final String TEXT_TEMPLATE = "prompts/invoice-autofill-user.txt";
+    private static final String FILENAME_TEMPLATE = "prompts/invoice-filename-user.txt";
+    private static final Pattern PARAMETER = Pattern.compile("\\{[a-z ]+}");
     private static final List<String> FILENAME_FIELDS = List.of("issueDate", "description");
     private static final List<String> FIELDS = List.of("issuer", "taxId", "number", "issueDate", "total", "description");
+    private static final List<String> CATEGORY_FIELDS = List.of("matches", "alternatives");
 
-    private static final String CATEGORY_INSTRUCTIONS = "prompts/invoice-categories.txt";
-    private static final String CATEGORY_TEMPLATE = "prompts/invoice-categories-user.txt";
     private final CategoryService categories;
-    private final String categoryInstructions;
-    private final String categoryTemplate;
     private final ChatModel model;
     private final ObjectMapper json;
     private final String instructions;
-    private final String template;
-    private final String uploadTemplate;
+    private final String textTemplate;
+    private final String filenameTemplate;
+    private final String fieldsOnlyTemplate;
 
     InvoiceAutofill(ChatModel model, ObjectMapper json, CategoryService categories) throws IOException {
         this.categories = categories;
-        categoryInstructions = resource(CATEGORY_INSTRUCTIONS);
-        categoryTemplate = resource(CATEGORY_TEMPLATE);
         this.model = model;
         this.json = json;
         instructions = resource(SYSTEM_INSTRUCTIONS);
-        template = fieldTemplate(USER_TEMPLATE);
-        uploadTemplate = fieldTemplate(UPLOAD_TEMPLATE);
-    }
-
-    private static String fieldTemplate(String path) throws IOException {
-        return resource(path)
-                .replace("{list of fields separated by comma}", String.join(", ", FIELDS));
+        textTemplate = resource(TEXT_TEMPLATE);
+        filenameTemplate = resource(FILENAME_TEMPLATE);
+        // Keep the catalog and its introduction together in a separate paragraph.
+        fieldsOnlyTemplate = Arrays.stream(textTemplate.split("\\R\\R"))
+                .filter(paragraph -> !paragraph.contains("{catalog}"))
+                .collect(Collectors.joining("\n\n"));
     }
 
     private static String resource(String path) throws IOException {
@@ -58,42 +59,49 @@ public class InvoiceAutofill {
 
     public Map<String, String> suggest(String text) {
         if (text == null || text.isBlank()) return Map.of();
-        return request(text, instructions, template.replace("{text extract}", text), null).fields();
+        return request(text, null, FIELDS, null).fields();
     }
 
     public AutofillResult review(String text, String filename) {
-        if (text == null || text.isBlank()) text = "";
-        if (filename == null || filename.isBlank()) {
-            if (text.isEmpty()) return AutofillResult.EMPTY;
-            return classify(text, template.replace("{text extract}", text));
+        if (text == null || text.isBlank()) {
+            if (filename == null || filename.isBlank()) return AutofillResult.EMPTY;
+            return request("", filename, FILENAME_FIELDS, null);
         }
-        String user = uploadTemplate.formatted(json.writeValueAsString(text), json.writeValueAsString(filename));
-        if (text.isBlank()) return request(text, instructions, user, null);
-        return classify(text, user);
+        return request(text, filename, FIELDS, categoryChoices());
     }
 
     public AutofillResult categoriesOnly(String text) {
         if (text == null || text.isBlank()) return AutofillResult.EMPTY;
-        return classify(text, categoryTemplate.replace("{text extract}", text));
+        return request(text, null, List.of(), categoryChoices());
     }
 
-    private AutofillResult classify(String text, String user) {
-        var choices = new CategoryMatches(categories.categories(""));
-        String system = instructions + "\n" + categoryInstructions.replace("{catalog}", choices.choices());
-        return request(text, system, user, choices);
+    private CategoryMatches categoryChoices() {
+        return new CategoryMatches(categories.categories(""));
     }
 
-    private AutofillResult request(String text, String system, String message, CategoryMatches choices) {
-        var user = new UserMessage(message);
+    private String userMessage(String text, String filename, List<String> fields, CategoryMatches choices) {
+        String name = json.writeValueAsString(filename);
+        if (text.isEmpty()) return filenameTemplate.replace("{filename}", name);
+
+        var requested = new ArrayList<>(fields);
+        if (choices != null) requested.addAll(CATEGORY_FIELDS);
+        String template = choices == null ? fieldsOnlyTemplate : textTemplate;
+        var parameters = Map.of(
+                "{list of fields separated by comma}", String.join(", ", requested),
+                "{filename}", name,
+                "{text extract}", json.writeValueAsString(text),
+                "{catalog}", choices == null ? "" : choices.choices());
+        return PARAMETER.matcher(template).replaceAll(match -> Matcher.quoteReplacement(parameters.get(match.group())));
+    }
+
+    private AutofillResult request(String text, String filename, List<String> requested, CategoryMatches choices) {
         try {
-            var root = readResponse(model.call(new SystemMessage(system), user));
-            if (text.isBlank()) {
-                return new AutofillResult(readFields(root, FILENAME_FIELDS), Map.of(), Map.of());
-            }
-            var fields = readFields(root, FIELDS);
+            var user = new UserMessage(userMessage(text, filename, requested, choices));
+            var root = readResponse(model.call(new SystemMessage(instructions), user));
+            var fields = readFields(root, requested);
             boolean hasCategories = choices != null &&
                     (root.path("matches").isArray() || root.path("alternatives").isArray());
-            if (fields.isEmpty() && !root.isEmpty() && !hasCategories) {
+            if (!text.isEmpty() && fields.isEmpty() && !root.isEmpty() && !hasCategories) {
                 throw new IllegalArgumentException("No usable invoice fields");
             }
             return choices == null ? new AutofillResult(fields, Map.of(), Map.of())

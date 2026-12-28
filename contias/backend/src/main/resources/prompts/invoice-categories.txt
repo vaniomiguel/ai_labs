@@ -1,4 +1,0 @@
-Include two JSON arrays named "matches" and "alternatives". Each entry must have a string "code" from the supplied SNC list and a string "evidence" copied verbatim from a short relevant phrase in the invoice (maximum 180 characters).
-Use only purchases explicitly supported by the invoice. Include every clearly supported category in matches, choosing the most specific justified code. Never include a parent alongside its child. For ambiguous purchases put plausible choices only in alternatives. Supplier identity, generic wording, taxes and payment details alone do not identify a purchase. Never infer the buyer's intended use without evidence. Use empty arrays if there is no support. Do not assign scores.
-Selectable SNC codes and labels with parent context:
-{catalog}

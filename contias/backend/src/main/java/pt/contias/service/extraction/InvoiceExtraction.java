@@ -25,6 +25,12 @@ public class InvoiceExtraction {
     }
 
     public String extract(Document file, InvoiceFlowLog.Trace trace) {
+        String text = extractForUpload(file, trace);
+        if (text.isBlank()) throw new ExtractionFailed("No text");
+        return text;
+    }
+
+    public String extractForUpload(Document file, InvoiceFlowLog.Trace trace) {
         return extract(file, DOCUMENT_TIMEOUT, trace);
     }
 
@@ -65,8 +71,7 @@ public class InvoiceExtraction {
             String text = file.mediaType().equals("application/pdf")
                     ? new PdfExtraction(engine).read(file.content())
                     : engine.recognize(readImage(file.content()));
-            if (text.isBlank()) throw new ExtractionFailed("No text");
-            return text;
+            return text == null || text.isBlank() ? "" : text;
         } finally {
             slots.release();
         }

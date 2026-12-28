@@ -7,6 +7,7 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.contentstream.operator.Operator;
 import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
@@ -30,21 +31,31 @@ final class PdfExtraction extends PDFTextStripper {
             var renderer = new PDFRenderer(pdf);
             renderer.setSubsamplingAllowed(true);
             var pages = new StringJoiner("\n\n");
+            boolean unreadableScan = false;
             for (int index = 0; index < pdf.getNumberOfPages(); index++) {
                 if (Thread.interrupted()) throw new InterruptedException();
                 var page = pdf.getPage(index);
                 if (!page.hasContents()) continue;
-                hasScan = false;
-                setStartPage(index + 1);
-                setEndPage(index + 1);
-                String text = getText(pdf).strip();
-                if (hasScan || text.isBlank() || text.contains("\uFFFD")) {
-                    text = recognize(renderer, index, page);
-                }
-                pages.add(text);
+                String text = readPage(pdf, renderer, index, page);
+                if (text == null || text.isBlank()) unreadableScan = true;
+                else pages.add(text);
             }
+            // A partial invoice must not be sent for classification.
+            if (unreadableScan && pages.length() > 0) throw new ExtractionFailed("Incomplete PDF");
             return pages.toString();
         }
+    }
+
+    private String readPage(PDDocument pdf, PDFRenderer renderer, int index, PDPage page)
+            throws IOException, InterruptedException {
+        hasScan = false;
+        setStartPage(index + 1);
+        setEndPage(index + 1);
+        String text = getText(pdf).strip();
+        if (hasScan || text.isBlank() || text.contains("\uFFFD")) {
+            return recognize(renderer, index, page);
+        }
+        return text;
     }
 
     // A readable header can sit above a scanned invoice. OCR the whole page once in that case.
@@ -65,9 +76,7 @@ final class PdfExtraction extends PDFTextStripper {
         float scale = Math.min(TARGET_SCALE, MAX_RENDER_EDGE / Math.max(box.getWidth(), box.getHeight()));
         var image = renderer.renderImage(index, scale, ImageType.GRAY);
         try {
-            String result = ocr.recognize(image);
-            if (result.isBlank()) throw new ExtractionFailed("Unreadable PDF page");
-            return result;
+            return ocr.recognize(image);
         } finally {
             image.flush();
         }

@@ -40,6 +40,15 @@ public final class TestDocuments {
         return output.toByteArray();
     }
 
+    public static byte[] scannedPdf() throws IOException {
+        var output = new ByteArrayOutputStream();
+        try (var pdf = new PDDocument()) {
+            addPage(pdf, "", true);
+            pdf.save(output);
+        }
+        return output.toByteArray();
+    }
+
     private static void addPage(PDDocument pdf, String text, boolean scanned) throws IOException {
         var page = new PDPage();
         pdf.addPage(page);

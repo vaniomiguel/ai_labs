@@ -102,15 +102,15 @@ Para usar o preenchimento automático, inicie o Ollama e execute `ollama pull qw
 
 Em **Carregar fatura**, a aplicação envia ao Ollama o texto extraído e o nome do ficheiro em separado, num único pedido. Quando há texto, o pedido inclui os seis campos da fatura e as categorias selecionáveis do SNC. O modelo não consulta faturas anteriores nem fontes externas.
 
-- O texto da fatura tem prioridade. Se faltar a data de emissão, o modelo procura no nome do ficheiro uma data válida no formato `AAAAMMDD` e, se não a encontrar, no formato `DDMMAAAA`. As palavras em português podem complementar a descrição se forem compatíveis com o texto.
+- O texto da fatura tem prioridade. Para confirmar ou completar a data de emissão, o modelo procura no nome do ficheiro uma data válida no formato `AAAAMMDD` e, se não a encontrar, no formato `DDMMAAAA`. As palavras em português podem complementar a descrição se forem compatíveis com o texto.
 - As instruções limitam o uso do nome do ficheiro à data e à descrição. As categorias exigem um excerto do texto da fatura.
-- Se a extração falhar ou não produzir texto, a aplicação só aceita sugestões de data e descrição com base no nome do ficheiro. Por exemplo, `20261215_EDP_Eletricidade.pdf` pode sugerir 15/12/2026 e «Eletricidade». O aviso de extração mantém-se. Ao repetir o processamento, a aplicação só preenche campos vazios, mesmo que o texto recuperado indique outra data.
-
+- Se a extração terminar sem encontrar texto, a aplicação pede apenas a data e a descrição a partir do nome do ficheiro. Por exemplo, `20261215_EDP_Eletricidade.pdf` pode sugerir 15/12/2026 e «Eletricidade». Se a análise tiver êxito, a fatura fica **Por rever**, sem aviso nem botão **Tentar novamente**.
+- Se a extração falhar ou exceder o tempo limite, a aplicação não chama a IA. A fatura fica **Por rever** com um aviso de extração e pode voltar a tentar. Se for a análise do nome do ficheiro a falhar, o aviso indica uma falha da IA.
 - Se o campo de categorias estiver vazio, a aplicação seleciona todas as categorias claramente identificadas. Quando a classificação for ambígua, pode consultar o excerto da fatura e adicionar uma sugestão. As sugestões por aceitar não contam como seleção. As sugestões guardadas mantêm-se durante a revisão até aceitar a fatura ou alterar o ficheiro ou o texto extraído.
 - Ao clicar em **Extrair texto** e aceitar o texto extraído, a aplicação volta a pedir apenas as categorias. Mantém as seleções existentes e apresenta novas opções para revisão. A extração automática ao substituir o ficheiro não chama o modelo.
 - A aplicação aguarda até cinco minutos pela resposta do modelo e não repete automaticamente pedidos falhados. Se a IA falhar, o ficheiro e o texto disponível ficam no formulário para preenchimento manual.
 
-As instruções de preenchimento estão em `backend/src/main/resources/prompts/`. O ficheiro `invoice-autofill-system.txt` contém as instruções gerais. O carregamento usa `invoice-upload-user.txt` para enviar o texto e o nome do ficheiro. O preenchimento apenas com texto usa `invoice-autofill-user.txt`. O ficheiro `invoice-categories.txt` define as regras de classificação e recebe o catálogo atual. O pedido exclusivo de categorias usa `invoice-categories-user.txt`.
+As instruções de preenchimento estão em `backend/src/main/resources/prompts/`. Cada pedido combina `invoice-autofill-system.txt` (regras gerais e classificação) com uma de duas mensagens. Quando há texto, `invoice-autofill-user.txt` recebe os campos pedidos, o texto, o nome do ficheiro quando disponível e o catálogo SNC apenas para classificação. Quando a extração termina sem texto, `invoice-filename-user.txt` recebe apenas o nome do ficheiro.
 
 ## Registar faturas
 

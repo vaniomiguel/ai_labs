@@ -1,1 +1,9 @@
-Below is the text extract of an invoice. You must identify what are the values in that text extract for the following fields {list of fields separated by comma}. The following text was extracted from the invoice: {text extract}
+Below is the text extract of an invoice. Identify the values of the following fields only: {list of fields separated by comma}.
+
+If a filename is supplied, use it only to help check the invoice date and description when requested. Look for a valid date in the format YYYYMMDD first. If none is found, try DDMMYYYY. Analyse the remaining words to help confirm or complete the description of the purchase. A supplier name alone is insufficient. The values in the invoice text take priority over the filename.
+
+Invoice filename: {filename}
+Invoice text: {text extract}
+
+Selectable SNC codes and labels with parent context:
+{catalog}

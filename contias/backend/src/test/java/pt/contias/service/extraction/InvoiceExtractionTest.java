@@ -62,12 +62,26 @@ class InvoiceExtractionTest {
     }
 
     @Test
+    void successfulEmptyScansAllowFilenameReviewOnlyOnUpload() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(TestDocuments.scan(), "png", bytes);
+        var image = new Document("test.png", "image/png", bytes.toByteArray());
+        var pdf = new Document("test.pdf", "application/pdf", TestDocuments.scannedPdf());
+        var trace = FlowCapture.development().invoice(9);
+        var extraction = new InvoiceExtraction(scan -> "  ");
+        for (var file : List.of(image, pdf)) {
+            assertEquals("", extraction.extractForUpload(file, trace));
+            assertThrows(ExtractionFailed.class, () -> extraction.extract(file, trace));
+        }
+    }
+
+    @Test
     void rejectsIncompleteResults() throws Exception {
         var file = new Document("test.pdf", "application/pdf", TestDocuments.pdf(true));
         var trace = FlowCapture.development().invoice(4);
-        assertThrows(ExtractionFailed.class, () -> new InvoiceExtraction(image -> "").extract(file, trace));
+        assertThrows(ExtractionFailed.class, () -> new InvoiceExtraction(image -> "").extractForUpload(file, trace));
         ImageOcr failed = image -> { throw new IOException("unavailable"); };
-        assertThrows(ExtractionFailed.class, () -> new InvoiceExtraction(failed).extract(file, trace));
+        assertThrows(ExtractionFailed.class, () -> new InvoiceExtraction(failed).extractForUpload(file, trace));
         assertEquals(2, logs.events(4).stream().filter("OCR_FAILED"::equals).count());
     }
 

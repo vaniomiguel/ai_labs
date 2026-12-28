@@ -1,2 +1,0 @@
-Classify the purchases in this invoice. Return only matches and alternatives.
-{text extract}
