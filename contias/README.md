@@ -100,6 +100,8 @@ Para usar o preenchimento automático, inicie o Ollama e execute `ollama pull qw
 
 No perfil `local`, os logs detalhados da IA estão ativos por omissão. Para os desativar, defina `CONTIAS_AI_DEBUG_LOGS=false` no ambiente do backend. No Compose de desenvolvimento, os logs detalhados ficam desativados por omissão e podem ser ativados com `CONTIAS_AI_DEBUG_LOGS=true`.
 
+Todos os pedidos da Contias ao Ollama usam, por omissão, uma janela de contexto de 4096 tokens e o modo de raciocínio desativado. Em `backend/src/main/resources/application.properties`, altere `spring.ai.ollama.chat.num-ctx` para definir o número de tokens e `spring.ai.ollama.chat.think` para ativar (`true`) ou desativar (`false`) o raciocínio. Reinicie o backend para aplicar as alterações.
+
 Após cada resposta, procure `AI_MODEL_OUTPUT` nos logs do backend para ver a resposta original e, quando o Ollama o devolver, o campo `thinking`. A entrada `AI_VALIDATION` mostra os campos aceites e rejeitados e os códigos SNC aceites. Ambas usam o identificador da fatura ou do pedido. A resposta pode conter dados da fatura.
 
 Em **Carregar fatura**, a aplicação envia ao Ollama o texto extraído e o nome do ficheiro em separado, num único pedido. Quando há texto, o pedido inclui os seis campos da fatura e as categorias selecionáveis do SNC. O modelo não consulta faturas anteriores nem fontes externas.
